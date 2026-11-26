@@ -1,0 +1,698 @@
+//@version=6
+// Chan-style buy / sell points (v4): swing strokes, zones, B1/B2/B3 and S1/S2/S3, early B1 heads-up, status panel, scorecard.
+// Built to work like the chart in the XTrader video (zones, s1/s2/b1/b2 labels, 3-bar warning + 5-bar confirm).
+//
+// How it reads the chart
+//   Swing high / low  : highest high (lowest low) with `Pivot bars on the left` bars on the left and
+//                       `Confirm after` bars on the right. Highs and lows alternate; strokes join them.
+//   Early warning     : the same swing seen after only `Early warning` bars ("H?" / "L?"); removed if price breaks it.
+//   Zone (box)        : the overlap of 3 strokes in a row. It stays live while new strokes touch it.
+//   B1 : a lower swing low whose down-stroke has less MACD force than the last down-stroke (selling is fading).
+//   B2 : the next swing low after a B1 that holds above the B1 low.
+//   B3 : price leaves a zone upward and the pullback low stays above the zone top.
+//   S1 / S2 / S3 : the same, upside down.
+//   B1 with a star : a B1 in the lower half of the 52-week range with RSI(14) under 40 at the low.
+//   B1? : heads-up that a B1 is forming (lower low, weaker selling force, first close above the prior bar's high).
+// Label wording: plain words by default (Bottom? = B1, Bottom held = B2, Breakout held = B3, Top? = S1, Top held = S2,
+// Breakdown held = S3); switch to the codes in the settings. A key on the chart explains each one.
+// Labels print when the swing is confirmed, i.e. `Confirm after` bars after the turn. Hover a label for its details.
+//
+// Tests on daily bars of 45 US stocks / ETFs, 2000-2026, entry at the next open, 20 days held, versus an average day:
+//   Bottom? (B1): about +1.1 pts. Only label with a lean; most of it comes in the first 20 bars (later exits were worse).
+//   Starred Bottom? (the stock itself beaten down): about +1.9 pts. A lead, not a proven edge.
+//   B2, B3, S1, S2 and S3 showed no reliable follow-through.
+//   B1? heads-up: 77% went on to confirm, but buying at the heads-up did worse than waiting (+0.5 pts vs +1.1 for B1).
+//   Bottom? with high market fear (VIX at 25 or more, marked ⚡): about +3.0 pts, and the first version to pass every
+//     pre-set test bar, but only just (t 2.0 after ~76 variants tried). A candidate to watch, not a proven rule.
+//     Bottoms in calm markets (VIX under 25) were only +0.5 pts.
+//   Supertrend as a filter, an entry trigger or an exit: no improvement. It is an optional overlay only.
+//   Stop under the swing low: 36% of B1 trades were stopped and the average fell from +1.1 to +0.4 pts.
+// Round 5 (2026-11-26) out-of-sample checks:
+//   1981-1999 (12 older tickers, never used before): Bottom? -0.9, ★ -1.6, ⚡ (1990-99, 40 signals) -0.5 pts. Did not hold.
+//   6 fresh funds 2000-2026 (CLF, IWN, IWO, SPHB, SPLV, Russell 2000): Bottom? +1.7, ★ +3.3, ⚡ +6.1. Held, but small.
+//   Selling at the next Top?, the next swing high, or a close under the 20-day average: none beat holding 20 bars.
+//   So ★ and ⚡ are kept as context, not as proven buy rules. The dotted hold line marks the 20 bars the tests used.
+// The scorecard shows the same record for the chart you are on.
+indicator("Chan-style Buy/Sell Points", shorttitle = "ChanBS", overlay = true,
+     max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 2000)
+
+// ───────────────────────── inputs ─────────────────────────
+gP = "Swings"
+leftLen  = input.int(5, "Pivot bars on the left", minval = 2, maxval = 50, group = gP)
+confirmN = input.int(5, "Confirm after (bars)", minval = 2, maxval = 50, group = gP)
+warnN    = input.int(3, "Early warning after (bars)", minval = 1, maxval = 49, group = gP)
+
+gG = "Signals"
+labelSet  = input.string("All (like the video)", "Labels to show", options = ["All (like the video)", "Bottom? (B1) only", "Best Bottom? only (star or high fear)"], group = gG)
+vixSym    = input.symbol("CBOE:VIX", "Fear gauge", group = gG, tooltip = "A Bottom? that confirms while this is at or above the level below gets a ⚡. In the 45-ticker test (2000-2026) those were followed by about +3.0 pts over 20 days versus an average day, bottoms in calm markets by +0.5. In 1990-1999 the ⚡ bottoms did not beat an average day (-0.5, 40 signals), so this is context, not a proven rule.")
+vixThr    = input.float(25, "High fear at or above", minval = 10, maxval = 80, step = 1, group = gG)
+starRange = input.float(0.5, "Star: max position in 52-week range (0-1)", minval = 0.1, maxval = 1.0, step = 0.05, group = gG)
+starRsi   = input.float(40, "Star: max RSI(14) at the low", minval = 10, maxval = 60, group = gG)
+rangeLen  = input.int(252, "Star: range lookback (bars)", minval = 50, maxval = 1000, group = gG)
+fastL = input.int(12, "MACD fast", group = gG, inline = "macd")
+slowL = input.int(26, "slow", group = gG, inline = "macd")
+sigL  = input.int(9, "signal", group = gG, inline = "macd")
+
+gL = "Look"
+wording  = input.string("Plain words", "Label wording", options = ["Plain words", "Codes (B1, S1 ...)"], group = gL,
+     tooltip = "Plain words: Bottom? = B1, Bottom held = B2, Breakout held = B3, Top? = S1, Top held = S2, Breakdown held = S3.")
+themeIn  = input.string("Auto", "Theme", options = ["Auto", "Dark", "Light"], group = gL)
+palIn    = input.string("Teal / red", "Buy / sell colours", options = ["Teal / red", "Blue / orange (colour-blind safe)"], group = gL)
+lblSize  = input.string("Normal", "Label size", options = ["Small", "Normal", "Large"], group = gL)
+showStrokes = input.bool(true, "Strokes", group = gL, inline = "a")
+showZones   = input.bool(true, "Zones", group = gL, inline = "a")
+showDiv     = input.bool(true, "Divergence lines", group = gL, inline = "a")
+showTL      = input.bool(true, "Trend lines", group = gL, inline = "b")
+showWarn    = input.bool(true, "Early warnings", group = gL, inline = "b")
+showPts     = input.bool(true, "Buy / sell labels", group = gL, inline = "b")
+stShow   = input.bool(false, "Supertrend overlay", group = gL, inline = "st", tooltip = "Drawn for reference. In the 45-ticker daily test it did not improve the labels as a filter, an entry trigger or an exit.")
+stAtr    = input.int(10, "ATR", minval = 1, group = gL, inline = "st")
+stMult   = input.float(3.0, "x", minval = 0.5, step = 0.5, group = gL, inline = "st")
+maStyle  = input.string("Slate ramp", "Moving averages", options = ["Slate ramp", "Colourful (video)", "Off"], group = gL)
+maType   = input.string("EMA", "MA type", options = ["EMA", "SMA"], group = gL)
+ma1L = input.int(20, "MA lengths", group = gL, inline = "ma")
+ma2L = input.int(60, "", group = gL, inline = "ma")
+ma3L = input.int(120, "", group = gL, inline = "ma")
+ma4L = input.int(250, "", group = gL, inline = "ma")
+
+gR = "Risk lines (latest buy point)"
+riskFor  = input.string("Off", "Draw for", options = ["Off", "Starred Bottom? only", "Every Bottom? (B1)", "All buy points"], group = gR,
+     tooltip = "Entry at the confirm close, stop at the swing low, 1R and 2R above. In the 45-ticker test a stop under the swing low was hit on 36% of B1 trades and lowered the average result, so treat these as reference levels.")
+riskBars = input.int(40, "Keep for (bars)", minval = 5, maxval = 500, group = gR)
+holdOn   = input.bool(true, "Hold window after each Bottom?", group = gR, inline = "hold")
+holdN    = input.int(20, "bars", minval = 2, maxval = 250, group = gR, inline = "hold",
+     tooltip = "Dotted line from the Bottom? confirm to the end of the hold the tests used. Selling at the next Top?, the next swing high or a close under the 20-day average all did worse than simply holding 20 bars. The status panel counts the days.")
+
+gT = "Panels"
+showStatus = input.bool(true, "Status panel", group = gT, inline = "s")
+statusPos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "s")
+showScore  = input.bool(true, "Scorecard", group = gT, inline = "c")
+scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "c")
+statN      = input.int(20, "Scorecard: bars held after a label", minval = 1, maxval = 250, group = gT,
+     tooltip = "Return from the open of the bar after the label confirms to the close this many bars later.")
+htf        = input.timeframe("W", "Status: higher timeframe", group = gT)
+showKey    = input.bool(true, "Key (what the labels mean)", group = gT, inline = "k")
+keyPos     = input.string("Bottom left", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "k")
+panelSize  = input.string("Small", "Panel text", options = ["Tiny", "Small", "Normal"], group = gT)
+
+// ───────────────────────── theme ─────────────────────────
+bgLum  = (0.2126 * color.r(chart.bg_color) + 0.7152 * color.g(chart.bg_color) + 0.0722 * color.b(chart.bg_color)) / 255
+isDark = themeIn == "Auto" ? bgLum < 0.5 : themeIn == "Dark"
+teal   = palIn == "Teal / red"
+cBuy   = teal ? (isDark ? #1fb37f : #12956a) : (isDark ? #3987e5 : #2a78d6)
+cSell  = teal ? (isDark ? #e66767 : #d84545) : (isDark ? #e0672f : #d95926)
+cZone  = isDark ? #d1a000 : #c98500
+cInk   = isDark ? #e8eaed : #1f2328
+cMuted = isDark ? #98a2b3 : #6b7280
+cPanel = isDark ? color.new(#0f1420, 12) : color.new(#ffffff, 8)
+cRule  = isDark ? color.new(#98a2b3, 82) : color.new(#6b7280, 82)
+cOnLbl = #0b0d10
+cNone  = color.new(#808080, 100)
+
+plain  = wording == "Plain words"
+nB1    = plain ? "Bottom?" : "B1"
+nB2    = plain ? "Bottom held" : "B2"
+nB3    = plain ? "Breakout held" : "B3"
+nS1    = plain ? "Top?" : "S1"
+nS2    = plain ? "Top held" : "S2"
+nS3    = plain ? "Breakdown held" : "S3"
+nStar  = nB1 + " ★"
+nEarly = plain ? "Bottom forming?" : "B1?"
+nHigh  = plain ? "High?" : "H?"
+nLow   = plain ? "Low?" : "L?"
+sepL   = plain ? "\n" : " "
+
+f_size(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : size.normal
+f_pos(string s) => s == "Top right" ? position.top_right : s == "Top left" ? position.top_left : s == "Bottom left" ? position.bottom_left : position.bottom_right
+lSize  = f_size(lblSize)
+lSizeS = lblSize == "Small" ? size.normal : lblSize == "Normal" ? size.large : size.huge
+pSize  = f_size(panelSize)
+
+// ───────────────────────── moving averages ─────────────────────────
+f_ma(float src, int len) =>
+    float e = ta.ema(src, len)
+    float s = ta.sma(src, len)
+    maType == "EMA" ? e : s
+maOn  = maStyle != "Off"
+slate = maStyle == "Slate ramp"
+cMa1 = slate ? (isDark ? color.new(#c9d1e0, 10) : color.new(#3b4658, 10)) : color.new(#76ff03, 0)
+cMa2 = slate ? (isDark ? color.new(#9aa6bd, 20) : color.new(#66728a, 20)) : color.new(#2979ff, 0)
+cMa3 = slate ? (isDark ? color.new(#6f7c96, 25) : color.new(#8e99ae, 25)) : color.new(#d500f9, 0)
+cMa4 = slate ? (isDark ? color.new(#55617a, 25) : color.new(#b5bdcc, 25)) : color.new(#9e9e9e, 0)
+ma1 = f_ma(close, ma1L)
+ma2 = f_ma(close, ma2L)
+ma3 = f_ma(close, ma3L)
+ma4 = f_ma(close, ma4L)
+plot(maOn ? ma1 : na, "MA 1", cMa1, 1)
+plot(maOn ? ma2 : na, "MA 2", cMa2, 1)
+plot(maOn ? ma3 : na, "MA 3", cMa3, 1)
+plot(maOn ? ma4 : na, "MA 4", cMa4, 2)
+[stLine, stDir] = ta.supertrend(stMult, stAtr)
+plot(stShow ? stLine : na, "Supertrend", stDir < 0 ? color.new(cBuy, 30) : color.new(cSell, 30), 2)
+
+// ───────────────────────── momentum ─────────────────────────
+[macdL, sigLine, hist] = ta.macd(close, fastL, slowL, sigL)
+cumPos = ta.cum(math.max(nz(hist), 0))
+cumNeg = ta.cum(math.min(nz(hist), 0))
+rsi14  = ta.rsi(close, 14)
+rngHi  = ta.highest(close, rangeLen)
+rngLo  = ta.lowest(close, rangeLen)
+pos52  = rngHi > rngLo ? (close - rngLo) / (rngHi - rngLo) : na
+
+// ───────────────────────── types and state ─────────────────────────
+type Pivot
+    int   bar
+    float price
+    int   dir          // 1 = swing high, -1 = swing low
+    float cp           // cumulative positive MACD histogram at the pivot
+    float cn           // cumulative negative MACD histogram at the pivot
+    line  stroke       // stroke that ends at this pivot
+
+type Zone
+    float zg
+    float zd
+    int   left
+    int   right
+    int   strokes = 3
+    bool  active = false
+    box   bx
+
+type St
+    bool  waitB2  = false
+    float b1Price = na
+    bool  waitS2  = false
+    float s1Price = na
+    int   zoneEnd = -1
+    line  resLine
+    line  supLine
+
+var array<Pivot> piv = array.new<Pivot>()
+var Zone zone = Zone.new()
+var St st = St.new()
+
+f_add(string t, bool c, string s, string sepr) => c ? (t == "" ? s : t + sepr + s) : t
+f_text(string sepr, bool a1, bool a2, bool a3, bool z1, bool z2, bool z3) =>
+    string t = ""
+    t := f_add(t, a1, nB1, sepr)
+    t := f_add(t, a2, nB2, sepr)
+    t := f_add(t, a3, nB3, sepr)
+    t := f_add(t, z1, nS1, sepr)
+    t := f_add(t, z2, nS2, sepr)
+    t := f_add(t, z3, nS3, sepr)
+    t
+
+// One confirmed swing: update strokes, zones and buy / sell points. Returns the six flags and the divergence ratio.
+f_proc(int d, float p, int b, float cp, float cn) =>
+    bool b1 = false
+    bool b2 = false
+    bool b3 = false
+    bool s1 = false
+    bool s2 = false
+    bool s3 = false
+    float ratio = na
+    int n = piv.size()
+    bool sameDir = false
+    if n > 0
+        sameDir := piv.last().dir == d
+    if sameDir
+        // same direction twice: keep the more extreme swing
+        Pivot last = piv.last()
+        if (d == 1 and p > last.price) or (d == -1 and p < last.price)
+            last.price := p
+            last.bar   := b
+            last.cp    := cp
+            last.cn    := cn
+            if not na(last.stroke)
+                last.stroke.set_xy2(b, p)
+    if not sameDir
+        line stk = na
+        if n > 0 and showStrokes
+            Pivot prv = piv.last()
+            stk := line.new(prv.bar, prv.price, b, p, color = color.new(cMuted, 35), width = 1)
+        Pivot newP = Pivot.new(b, p, d, cp, cn, stk)
+        // ----- B1 / B2 / S1 / S2 -----
+        if n >= 3
+            Pivot opp   = piv.get(n - 1)   // opposite swing just before
+            Pivot same  = piv.get(n - 2)   // previous swing of the same kind
+            Pivot opp2  = piv.get(n - 3)   // swing before that
+            if d == -1
+                float forceNow  = opp.cn - cn          // >= 0, selling force of this down-stroke
+                float forcePrev = opp2.cn - same.cn    // selling force of the previous down-stroke
+                if p < same.price and forceNow < forcePrev
+                    if showDiv
+                        line.new(same.bar, same.price, b, p, color = color.new(cBuy, 10), style = line.style_dotted, width = 2)
+                    ratio := forcePrev > 0 ? forceNow / forcePrev : na
+                    st.b1Price := p
+                    st.waitB2  := true
+                    b1 := true
+                else if st.waitB2 and p > st.b1Price
+                    st.waitB2 := false
+                    b2 := true
+                else if p < st.b1Price
+                    st.waitB2 := false
+            if d == 1
+                float forceNow  = cp - opp.cp
+                float forcePrev = same.cp - opp2.cp
+                if p > same.price and forceNow < forcePrev
+                    if showDiv
+                        line.new(same.bar, same.price, b, p, color = color.new(cSell, 10), style = line.style_dotted, width = 2)
+                    ratio := forcePrev > 0 ? forceNow / forcePrev : na
+                    st.s1Price := p
+                    st.waitS2  := true
+                    s1 := true
+                else if st.waitS2 and p < st.s1Price
+                    st.waitS2 := false
+                    s2 := true
+                else if p > st.s1Price
+                    st.waitS2 := false
+        // ----- zones and B3 / S3 -----
+        if n >= 1
+            Pivot opp = piv.last()
+            float hi = math.max(opp.price, p)
+            float lo = math.min(opp.price, p)
+            if zone.active
+                bool touches = hi >= zone.zd and lo <= zone.zg
+                if touches
+                    zone.strokes := zone.strokes + 1
+                    zone.right := b
+                if not touches
+                    if d == -1 and p > zone.zg
+                        b3 := true
+                    if d == 1 and p < zone.zd
+                        s3 := true
+                    if not na(zone.bx)
+                        zone.bx.set_right(zone.right)
+                        zone.bx.set_bgcolor(color.new(cZone, 92))
+                        zone.bx.set_border_color(color.new(cZone, 65))
+                        zone.bx.set_border_style(line.style_dotted)
+                        zone.bx.set_text("zone · " + str.tostring(zone.strokes) + " strokes")
+                    zone.active := false
+                    st.zoneEnd  := opp.bar
+        piv.push(newP)
+        int m = piv.size()
+        if not zone.active and m >= 4
+            Pivot a0 = piv.get(m - 4)
+            Pivot a1 = piv.get(m - 3)
+            Pivot a2 = piv.get(m - 2)
+            Pivot a3 = piv.get(m - 1)
+            if a0.bar >= st.zoneEnd
+                float zg = math.min(math.max(a0.price, a1.price), math.max(a1.price, a2.price), math.max(a2.price, a3.price))
+                float zd = math.max(math.min(a0.price, a1.price), math.min(a1.price, a2.price), math.min(a2.price, a3.price))
+                if zg > zd
+                    zone.zg := zg
+                    zone.zd := zd
+                    zone.left := a0.bar
+                    zone.right := a3.bar
+                    zone.strokes := 3
+                    zone.active := true
+                    zone.bx := na
+                    if showZones
+                        zone.bx := box.new(a0.bar, zg, a3.bar, zd, border_color = color.new(cZone, 35), border_width = 1, bgcolor = color.new(cZone, 84), text = "live zone", text_size = size.tiny, text_color = color.new(cInk, 35), text_halign = text.align_left, text_valign = text.align_top)
+        if piv.size() > 300
+            piv.shift()
+        // ----- trend lines through the last two swings of each kind -----
+        if showTL and piv.size() >= 4
+            Pivot h1 = d == 1 ? piv.get(piv.size() - 3) : piv.get(piv.size() - 4)
+            Pivot h2 = d == 1 ? piv.get(piv.size() - 1) : piv.get(piv.size() - 2)
+            Pivot l1 = d == -1 ? piv.get(piv.size() - 3) : piv.get(piv.size() - 4)
+            Pivot l2 = d == -1 ? piv.get(piv.size() - 1) : piv.get(piv.size() - 2)
+            if not na(st.resLine)
+                st.resLine.delete()
+            if not na(st.supLine)
+                st.supLine.delete()
+            st.resLine := line.new(h1.bar, h1.price, h2.bar, h2.price, extend = extend.right, color = color.new(cInk, 55), style = line.style_dashed, width = 1)
+            st.supLine := line.new(l1.bar, l1.price, l2.bar, l2.price, extend = extend.right, color = color.new(cInk, 55), style = line.style_dashed, width = 1)
+    [b1, b2, b3, s1, s2, s3, ratio]
+
+// ───────────────────────── confirmed swings ─────────────────────────
+ph = ta.pivothigh(high, leftLen, confirmN)
+pl = ta.pivotlow(low, leftLen, confirmN)
+pb = bar_index - confirmN
+cpN = cumPos[confirmN]
+cnN = cumNeg[confirmN]
+bool sB1 = false
+bool sB2 = false
+bool sB3 = false
+bool sS1 = false
+bool sS2 = false
+bool sS3 = false
+float ratB = na
+float ratS = na
+int lastDir = 0
+if piv.size() > 0
+    lastDir := piv.last().dir
+lowFirst = not na(ph) and not na(pl) and lastDir == 1
+if lowFirst
+    [x1, x2, x3, x4, x5, x6, x7] = f_proc(-1, pl, pb, cpN, cnN)
+    sB1 := x1
+    sB2 := x2
+    sB3 := x3
+    ratB := x7
+if not na(ph)
+    [y1, y2, y3, y4, y5, y6, y7] = f_proc(1, ph, pb, cpN, cnN)
+    sS1 := y4
+    sS2 := y5
+    sS3 := y6
+    ratS := y7
+if not na(pl) and not lowFirst
+    [z1, z2, z3, z4, z5, z6, z7] = f_proc(-1, pl, pb, cpN, cnN)
+    sB1 := z1
+    sB2 := z2
+    sB3 := z3
+    ratB := z7
+
+// keep the live zone stretched to the current bar
+if zone.active and not na(zone.bx)
+    zone.bx.set_right(bar_index)
+
+sB1Star = sB1 and pos52 < starRange and rsi14[confirmN] < starRsi
+isBuy   = sB1 or sB2 or sB3
+isSell  = sS1 or sS2 or sS3
+showAll = labelSet == "All (like the video)"
+showB1  = labelSet != "Best Bottom? only (star or high fear)"
+vixD    = request.security(vixSym, "D", close, ignore_invalid_symbol = true)
+fearNow = not na(vixD) and vixD >= vixThr
+sB1Fear = sB1 and fearNow
+tierB1  = sB1Star or sB1Fear
+b1Txt   = nB1 + (sB1Star ? " ★" : "") + (sB1Fear ? " ⚡" : "")
+
+// ───────────────────────── early B1 heads-up ─────────────────────────
+// Down-stroke in progress, a lower low than the last swing low, weaker selling force so far, first close above the prior bar's high.
+int eLen = 1
+if piv.size() >= 3
+    if piv.last().dir == 1
+        eLen := math.min(500, math.max(1, bar_index - piv.last().bar))
+eLow = ta.lowest(low, eLen)
+eOff = -ta.lowestbars(low, eLen)
+var int eDone = na
+bool  sEarly = false
+float eRatio = na
+if piv.size() >= 3
+    Pivot eo = piv.get(piv.size() - 1)
+    Pivot es = piv.get(piv.size() - 2)
+    Pivot e2 = piv.get(piv.size() - 3)
+    if eo.dir == 1 and eOff >= 1 and eOff <= warnN
+        int   eb    = bar_index - eOff
+        float fNow  = eo.cn - cumNeg[eOff]
+        float fPrev = e2.cn - es.cn
+        bool  fresh = na(eDone) or eDone != eb
+        if eLow < es.price and fNow < fPrev and close > high[1] and fresh
+            eDone  := eb
+            sEarly := true
+            eRatio := fPrev > 0 ? fNow / fPrev : na
+
+// ───────────────────────── labels ─────────────────────────
+pivLow  = low[confirmN]
+pivHigh = high[confirmN]
+lagPct  = (close / pivLow - 1) * 100
+buyWhy  = (sB1 ? "Possible bottom (B1): a new low, but the drop had less push than the last drop.\n" : "") + (sB2 ? "Bottom held (B2): the pullback stayed above the last possible bottom.\n" : "") + (sB3 ? "Breakout held (B3): price left the zone upward and the pullback stayed above it.\n" : "")
+sellWhy = (sS1 ? "Possible top (S1): a new high, but the rally had less push than the last rally.\n" : "") + (sS2 ? "Top held (S2): the bounce stayed below the last possible top.\n" : "") + (sS3 ? "Breakdown held (S3): price left the zone downward and the bounce stayed below it.\n" : "")
+buyTip  = buyWhy + "Low " + str.tostring(pivLow, format.mintick) + " · RSI " + str.tostring(rsi14[confirmN], "#") + (na(ratB) ? "" : " · selling force " + str.tostring(ratB * 100, "#") + "% of the previous drop") + "\nConfirmed " + str.tostring(confirmN) + " bars later at " + str.tostring(close, format.mintick) + " (" + str.tostring(lagPct, "#.#") + "% above the low)" + (na(pos52) ? "" : "\nPosition in range: " + str.tostring(pos52 * 100, "#") + "%")
+sellTip = sellWhy + "High " + str.tostring(pivHigh, format.mintick) + " · RSI " + str.tostring(rsi14[confirmN], "#") + (na(ratS) ? "" : " · buying force " + str.tostring(ratS * 100, "#") + "% of the previous rally") + "\nConfirmed " + str.tostring(confirmN) + " bars later at " + str.tostring(close, format.mintick)
+tierTip = (sB1Star ? "★ The stock is beaten down (lower half of its range, RSI washed out).\n" : "") + (sB1Fear ? "⚡ Market fear is high: VIX " + str.tostring(vixD, "#.0") + ". Bottoms in high-fear markets did best in tests.\n" : "")
+if showPts and tierB1
+    label.new(pb, pivLow, b1Txt + (showAll and sB3 ? sepL + nB3 : ""), style = label.style_label_up, color = cBuy, textcolor = cOnLbl, size = lSizeS, tooltip = tierTip + buyTip)
+else if showPts and showAll and isBuy
+    label.new(pb, pivLow, f_text(sepL, sB1, sB2, sB3, false, false, false), style = label.style_label_up, color = color.new(cBuy, sB1 ? 0 : 25), textcolor = cOnLbl, size = lSize, tooltip = buyTip)
+else if showPts and showB1 and sB1
+    label.new(pb, pivLow, nB1, style = label.style_label_up, color = cBuy, textcolor = cOnLbl, size = lSize, tooltip = buyTip)
+if showPts and showAll and isSell
+    label.new(pb, pivHigh, f_text(sepL, false, false, false, sS1, sS2, sS3), style = label.style_label_down, color = color.new(cSell, sS1 ? 0 : 25), textcolor = cOnLbl, size = lSize, tooltip = sellTip)
+
+// hold window after each Bottom? (the 20 bars the tests used)
+var int   hBar = na
+var float hPx  = na
+var line  hLn  = na
+var label hLb  = na
+if sB1 and holdOn
+    hBar := bar_index
+    hPx  := na
+    hLn  := line.new(bar_index, close, bar_index + holdN, close, color = color.new(cBuy, 35), style = line.style_dotted, width = 1)
+    hLb  := label.new(bar_index + holdN, close, str.tostring(holdN) + "-bar hold ends", style = label.style_label_left, color = cNone, textcolor = color.new(cBuy, 20), size = size.tiny, tooltip = "End of the hold window the tests used after a " + nB1 + ".")
+if not na(hBar) and na(hPx) and bar_index == hBar + 1
+    hPx := open
+    line.set_y1(hLn, open)
+    line.set_y2(hLn, open)
+    label.set_y(hLb, open)
+
+var string lastSig    = "none yet"
+var int    lastSigBar = na
+var float  lastSigPx  = na
+if isBuy
+    lastSig    := tierB1 ? b1Txt : f_text(" + ", sB1, sB2, sB3, false, false, false)
+    lastSigBar := bar_index
+    lastSigPx  := pivLow
+if isSell
+    lastSig    := f_text(" + ", false, false, false, sS1, sS2, sS3)
+    lastSigBar := bar_index
+    lastSigPx  := pivHigh
+
+// ───────────────────────── early warnings ─────────────────────────
+var label wH = na
+var label wL = na
+var float wHp = na
+var float wLp = na
+var int   wHb = na
+var int   wLb = na
+var bool  wLisB1 = false
+wph = ta.pivothigh(high, leftLen, warnN)
+wpl = ta.pivotlow(low, leftLen, warnN)
+if showWarn
+    if not na(wph)
+        wH.delete()
+        wHp := wph
+        wHb := bar_index - warnN
+        wH := label.new(wHb, wph, nHigh, style = label.style_label_down, color = color.new(cSell, 78), textcolor = cInk, size = size.tiny, tooltip = "Possible swing high. Confirms if it still stands " + str.tostring(confirmN) + " bars after the high.")
+    if not na(wpl)
+        bool keepB1 = wLisB1 and not na(wL) and wLb == bar_index - warnN
+        if not keepB1
+            wL.delete()
+            wLp := wpl
+            wLb := bar_index - warnN
+            wLisB1 := false
+            wL := label.new(wLb, wpl, nLow, style = label.style_label_up, color = color.new(cBuy, 78), textcolor = cInk, size = size.tiny, tooltip = "Possible swing low. Confirms if it still stands " + str.tostring(confirmN) + " bars after the low.")
+    if sEarly
+        wL.delete()
+        wLp := eLow
+        wLb := bar_index - eOff
+        wLisB1 := true
+        wL := label.new(wLb, eLow, nEarly, style = label.style_label_up, color = color.new(cBuy, 55), textcolor = cInk, size = size.small, tooltip = "A possible bottom is forming: lower low at " + str.tostring(eLow, format.mintick) + " with selling force " + (na(eRatio) ? "below" : str.tostring(eRatio * 100, "#") + "% of") + " the previous drop.\nBecomes a " + nB1 + " label if this low holds for " + str.tostring(confirmN) + " bars.\nIn the 45-ticker test 77% of these confirmed, but buying here did worse than waiting for the confirmed label.")
+    // drop a warning once it is broken or once the swing is confirmed (or not) after `Confirm after` bars
+    if not na(wH) and (high > wHp or bar_index - wHb >= confirmN)
+        wH.delete()
+        wH := na
+    if not na(wL) and (low < wLp or bar_index - wLb >= confirmN)
+        wL.delete()
+        wL := na
+        wLisB1 := false
+
+// ───────────────────────── risk lines for the latest buy point ─────────────────────────
+riskTrig = riskFor == "Starred Bottom? only" ? sB1Star : riskFor == "Every Bottom? (B1)" ? sB1 : riskFor == "All buy points" ? isBuy : false
+var line  rEntryL = na
+var line  rStopL  = na
+var line  rT1L    = na
+var line  rT2L    = na
+var label rEntryT = na
+var label rStopT  = na
+var label rT1T    = na
+var label rT2T    = na
+var float rEntry  = na
+var float rStop   = na
+var int   rBar    = na
+var bool  rLive   = false
+newRisk = riskTrig and close > pivLow
+if rLive and not newRisk
+    int rx = bar_index + 8
+    rEntryL.set_x2(rx)
+    rStopL.set_x2(rx)
+    rT1L.set_x2(rx)
+    rT2L.set_x2(rx)
+    rEntryT.set_x(rx)
+    rStopT.set_x(rx)
+    rT1T.set_x(rx)
+    rT2T.set_x(rx)
+    if close < rStop
+        rStopT.set_text("Closed under the low " + str.tostring(rStop, format.mintick))
+        rEntryL.set_color(color.new(cMuted, 55))
+        rT1L.set_color(color.new(cMuted, 70))
+        rT2L.set_color(color.new(cMuted, 70))
+        rLive := false
+    if bar_index - rBar >= riskBars
+        rLive := false
+if newRisk
+    rEntryL.delete()
+    rStopL.delete()
+    rT1L.delete()
+    rT2L.delete()
+    rEntryT.delete()
+    rStopT.delete()
+    rT1T.delete()
+    rT2T.delete()
+    rEntry := close
+    rStop  := pivLow
+    rBar   := bar_index
+    rLive  := true
+    float riskAmt = rEntry - rStop
+    rEntryL := line.new(rBar, rEntry, rBar + 8, rEntry, color = color.new(cInk, 30), width = 1)
+    rStopL  := line.new(rBar, rStop, rBar + 8, rStop, color = color.new(cSell, 10), width = 1)
+    rT1L    := line.new(rBar, rEntry + riskAmt, rBar + 8, rEntry + riskAmt, color = color.new(cBuy, 35), style = line.style_dashed, width = 1)
+    rT2L    := line.new(rBar, rEntry + 2 * riskAmt, rBar + 8, rEntry + 2 * riskAmt, color = color.new(cBuy, 10), style = line.style_dashed, width = 1)
+    rEntryT := label.new(rBar + 8, rEntry, "Entry " + str.tostring(rEntry, format.mintick), style = label.style_label_left, color = cNone, textcolor = cInk, size = size.small)
+    rStopT  := label.new(rBar + 8, rStop, "Swing low " + str.tostring(rStop, format.mintick) + "  (" + str.tostring((rStop / rEntry - 1) * 100, "#.#") + "%)", style = label.style_label_left, color = cNone, textcolor = cSell, size = size.small)
+    rT1T    := label.new(rBar + 8, rEntry + riskAmt, "1R " + str.tostring(rEntry + riskAmt, format.mintick), style = label.style_label_left, color = cNone, textcolor = cBuy, size = size.small)
+    rT2T    := label.new(rBar + 8, rEntry + 2 * riskAmt, "2R " + str.tostring(rEntry + 2 * riskAmt, format.mintick), style = label.style_label_left, color = cNone, textcolor = cBuy, size = size.small)
+
+// ───────────────────────── scorecard: what happened after each label on this chart ─────────────────────────
+// row 0 starred B1, 1 B1, 2 B2, 3 B3, 4 S1, 5 S2, 6 S3, 7 B1? heads-up, 8 B1 with high fear
+var array<int>   pBar = array.new<int>()
+var array<float> pPx  = array.new<float>()
+var array<int>   pTyp = array.new<int>()
+var array<float> sSum = array.new<float>(9, 0.0)
+var array<int>   sCnt = array.new<int>(9, 0)
+var array<int>   sUp  = array.new<int>(9, 0)
+if pBar.size() > 0
+    for k = pBar.size() - 1 to 0
+        if na(pPx.get(k)) and bar_index > pBar.get(k)
+            pPx.set(k, open)
+        if bar_index - pBar.get(k) >= statN and not na(pPx.get(k))
+            float r = close / pPx.get(k) - 1
+            int ty = pTyp.get(k)
+            sSum.set(ty, sSum.get(ty) + r)
+            sCnt.set(ty, sCnt.get(ty) + 1)
+            sUp.set(ty, sUp.get(ty) + (r > 0 ? 1 : 0))
+            pBar.remove(k)
+            pPx.remove(k)
+            pTyp.remove(k)
+f_track(bool cond, int ty) =>
+    if cond
+        pBar.push(bar_index)
+        pPx.push(na)
+        pTyp.push(ty)
+f_track(sB1Star, 0)
+f_track(sB1, 1)
+f_track(sB2, 2)
+f_track(sB3, 3)
+f_track(sS1, 4)
+f_track(sS2, 5)
+f_track(sS3, 6)
+f_track(sEarly, 7)
+f_track(sB1Fear, 8)
+anyRet = close / open[statN - 1] - 1
+allSum = ta.cum(nz(anyRet))
+allCnt = ta.cum(na(anyRet) ? 0 : 1)
+allUp  = ta.cum(anyRet > 0 ? 1 : 0)
+
+var table sc = table.new(f_pos(scorePos), 5, 12, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+if showScore and barstate.islast
+    float allAvg = allCnt > 0 ? allSum / allCnt * 100 : na
+    table.cell(sc, 0, 0, "What followed each label · " + str.tostring(statN) + " bars later", text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(sc, 0, 0, 4, 0)
+    table.cell(sc, 0, 1, "Label", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sc, 1, 1, "Count", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 2, 1, "Avg %", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 3, 1, "vs any bar", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 4, 1, "Up %", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    array<string> names = array.from(nStar, nB1, nB2, nB3, nS1, nS2, nS3, nEarly, nB1 + " ⚡")
+    for k = 0 to 8
+        int c = sCnt.get(k)
+        float avg = c > 0 ? sSum.get(k) / c * 100 : na
+        float edge = avg - allAvg
+        bool buyRow = k <= 3 or k >= 7
+        bool good = buyRow ? edge > 0 : edge < 0
+        color tint = na(edge) or c < 5 ? cNone : good ? color.new(cBuy, 78) : color.new(cSell, 78)
+        table.cell(sc, 0, k + 2, names.get(k), text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = color.new(buyRow ? cBuy : cSell, 82))
+        table.cell(sc, 1, k + 2, str.tostring(c), text_color = cInk, text_size = pSize, text_halign = text.align_right)
+        table.cell(sc, 2, k + 2, c > 0 ? str.tostring(avg, "0.00") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right)
+        table.cell(sc, 3, k + 2, c > 0 ? str.tostring(edge, "0.00") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right, bgcolor = tint, tooltip = buyRow ? "Above zero is good for a buy label" : "Below zero is good for a sell label")
+        table.cell(sc, 4, k + 2, c > 0 ? str.tostring(100.0 * sUp.get(k) / c, "0") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 0, 11, "Any bar", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sc, 1, 11, str.tostring(allCnt), text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 2, 11, str.tostring(allAvg, "0.00"), text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 3, 11, "", text_color = cMuted, text_size = pSize)
+    table.cell(sc, 4, 11, allCnt > 0 ? str.tostring(100.0 * allUp / allCnt, "0") : "–", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+
+// ───────────────────────── status panel ─────────────────────────
+f_htf() =>
+    [m, s, h] = ta.macd(close, fastL, slowL, sigL)
+    float e20 = ta.ema(close, 20)
+    [close > e20, h > h[1]]
+[htfAbove, htfRising] = request.security(syminfo.tickerid, htf, f_htf())
+
+var table sp = table.new(f_pos(statusPos), 2, 8, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+if showStatus and barstate.islast
+    int nPiv = piv.size()
+    string swingTxt = "waiting for swings"
+    color  swingCol = cNone
+    if nPiv > 0
+        Pivot lp = piv.last()
+        bool upNow = lp.dir == -1
+        swingTxt := (upNow ? "Up-stroke from " : "Down-stroke from ") + str.tostring(lp.price, format.mintick) + " · " + str.tostring(bar_index - lp.bar) + " bars"
+        swingCol := color.new(upNow ? cBuy : cSell, 80)
+    string zoneTxt = "none live"
+    if zone.active
+        string side = close > zone.zg ? "price above" : close < zone.zd ? "price below" : "price inside"
+        zoneTxt := str.tostring(zone.zd, format.mintick) + " – " + str.tostring(zone.zg, format.mintick) + " · " + side
+    string sigTxt = lastSig
+    if not na(lastSigBar)
+        sigTxt := lastSig + " · " + str.tostring(bar_index - lastSigBar) + " bars ago · " + str.tostring(lastSigPx, format.mintick)
+    string watchTxt = "nothing forming"
+    color  watchCol = cNone
+    if not na(wL)
+        watchTxt := (wLisB1 ? "Bottom forming · must hold " : "Low forming · must hold ") + str.tostring(wLp, format.mintick) + " · " + str.tostring(math.max(0, confirmN - (bar_index - wLb))) + " bars to confirm"
+        watchCol := color.new(cBuy, 80)
+    if not na(wH) and na(wL)
+        watchTxt := "High forming · " + str.tostring(wHp, format.mintick) + " · " + str.tostring(math.max(0, confirmN - (bar_index - wHb))) + " bars to confirm"
+        watchCol := color.new(cSell, 80)
+    string htfTxt = (htfAbove ? "above" : "below") + " 20 EMA · MACD " + (htfRising ? "rising" : "falling")
+    color  htfCol = htfAbove and htfRising ? color.new(cBuy, 80) : not htfAbove and not htfRising ? color.new(cSell, 80) : cNone
+    table.cell(sp, 0, 0, syminfo.ticker + " · " + timeframe.period + " · RSI " + str.tostring(rsi14, "0") + (na(pos52) ? "" : " · " + str.tostring(pos52 * 100, "0") + "% of range"), text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(sp, 0, 0, 1, 0)
+    table.cell(sp, 0, 1, "Watch", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 1, watchTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = watchCol)
+    table.cell(sp, 0, 2, "Swing", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 2, swingTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = swingCol)
+    table.cell(sp, 0, 3, "Zone", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 3, zoneTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = zone.active ? color.new(cZone, 82) : cNone)
+    table.cell(sp, 0, 4, "Last label", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 4, sigTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 0, 6, "Market fear", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 6, na(vixD) ? "no data" : "VIX " + str.tostring(vixD, "#.0") + (fearNow ? " · high: a Bottom? now gets ⚡" : " · calm (under " + str.tostring(vixThr, "#") + ")"), text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = fearNow ? color.new(cBuy, 80) : cNone)
+    int hDay = na(hBar) ? na : bar_index - hBar
+    bool hLive = holdOn and not na(hDay) and hDay <= holdN
+    string holdTxt = not hLive ? "no Bottom? in the last " + str.tostring(holdN) + " bars" : hDay == 0 ? "Bottom? today · buy at the next open · hold " + str.tostring(holdN) + " bars" : "day " + str.tostring(hDay) + " of " + str.tostring(holdN) + (na(hPx) ? "" : " · from " + str.tostring(hPx, format.mintick) + " · " + (close >= hPx ? "+" : "") + str.tostring((close / hPx - 1) * 100, "#.#") + "%") + (hDay == holdN ? " · window ends today" : "")
+    table.cell(sp, 0, 7, "Hold window", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 7, holdTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = hLive ? color.new(cBuy, 85) : cNone)
+    table.cell(sp, 0, 5, "Higher TF (" + htf + ")", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 5, htfTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = htfCol)
+
+// ───────────────────────── key: what the labels mean ─────────────────────────
+var table kt = table.new(f_pos(keyPos), 2, 11, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+f_key(int r, string chip, color c, string txt) =>
+    table.cell(kt, 0, r, chip, text_color = cOnLbl, bgcolor = c, text_size = pSize, text_halign = text.align_center)
+    table.cell(kt, 1, r, txt, text_color = cInk, text_size = pSize, text_halign = text.align_left)
+if showKey and barstate.islast
+    table.cell(kt, 0, 0, "Key · labels print " + str.tostring(confirmN) + " bars after the turn", text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(kt, 0, 0, 1, 0)
+    f_key(1, nB1, cBuy, "Possible bottom: new low, but a weaker drop than the last one")
+    f_key(2, nB2, color.new(cBuy, 25), "The pullback after a possible bottom stayed above it")
+    f_key(3, nB3, color.new(cBuy, 25), "Price left a zone upward and the pullback stayed above it")
+    f_key(4, nS1, cSell, "Possible top: new high, but a weaker rally than the last one")
+    f_key(5, nS2, color.new(cSell, 25), "The bounce after a possible top stayed below it")
+    f_key(6, nS3, color.new(cSell, 25), "Price left a zone downward and the bounce stayed below it")
+    f_key(7, "★", cBuy, "Possible bottom while the stock itself is beaten down")
+    f_key(10, "⚡", cBuy, "Possible bottom while market fear is high (VIX 25+): best in 2000-26, not in the 1990s")
+    f_key(8, nEarly, color.new(cBuy, 55), "Early guess, not confirmed yet. Disappears if the low breaks")
+    f_key(9, "Zone", color.new(cZone, 30), "Yellow box: price going sideways, swings overlapping")
+
+// ───────────────────────── alerts ─────────────────────────
+alertcondition(sEarly, "Bottom forming? (early B1)", "{{ticker}}: a possible bottom is forming (lower low, weaker selling). Not confirmed yet.")
+alertcondition(sB1Star, "Bottom? ★ (starred B1)", "{{ticker}}: starred possible bottom confirmed (beaten down, weaker drop)")
+alertcondition(sB1Fear, "Bottom? ⚡ (B1 with high fear)", "{{ticker}}: possible bottom confirmed while VIX is high")
+alertcondition(sB1, "Bottom? (B1)", "{{ticker}}: possible bottom confirmed (new low, weaker drop)")
+alertcondition(sB2, "Bottom held (B2)", "{{ticker}}: the pullback held above the last possible bottom")
+alertcondition(sB3, "Breakout held (B3)", "{{ticker}}: the pullback held above the zone")
+alertcondition(sS1, "Top? (S1)", "{{ticker}}: possible top confirmed (new high, weaker rally)")
+alertcondition(sS2, "Top held (S2)", "{{ticker}}: the bounce stayed below the last possible top")
+alertcondition(sS3, "Breakdown held (S3)", "{{ticker}}: the bounce stayed below the zone")
+alertcondition(isBuy, "Any buy point", "{{ticker}} buy point")
+alertcondition(isSell, "Any sell point", "{{ticker}} sell point")
