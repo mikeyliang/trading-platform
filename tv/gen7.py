@@ -61,44 +61,42 @@ f() =>
             b1 := a1
             ll := a2
     int code = (b1 ? 2 : 0) + (ll ? 1 : 0) + (pl ? 4 : 0)
-    var float s10 = 0.0
-    var float s20 = 0.0
-    var float s40 = 0.0
-    var int n10 = 0
-    var int n20 = 0
-    var int n40 = 0
-    var array<float> cs = array.new_float(12, 0.0)
+    var array<float> A = array.new_float(28, 0.0)
+    // per era e (0 = before 2000, 1 = 2000 on), offset 14*e: 0 n10,1 s10,2 n20,3 s20,4 n40,5 s40, 6 nPL,7-9 PL g10/g20/g40, 10 nLL, 11-13 LL g10/g20/g40
     var string rec = ""
+    int e10 = time[10] >= timestamp("2000-01-01") ? 14 : 0
+    int e20 = time[20] >= timestamp("2000-01-01") ? 14 : 0
+    int e40 = time[40] >= timestamp("2000-01-01") ? 14 : 0
     if nb - 11 >= 251
-        s10 += close / open[9] - 1
-        n10 += 1
+        A.set(e10 + 0, A.get(e10 + 0) + 1)
+        A.set(e10 + 1, A.get(e10 + 1) + close / open[9] - 1)
     if nb - 21 >= 251
-        s20 += close / open[19] - 1
-        n20 += 1
+        A.set(e20 + 2, A.get(e20 + 2) + 1)
+        A.set(e20 + 3, A.get(e20 + 3) + close / open[19] - 1)
     if nb - 41 >= 251
         g10 = close[30] / open[39] - 1
         g20 = close[20] / open[39] - 1
         g40 = close / open[39] - 1
-        s40 += g40
-        n40 += 1
+        A.set(e40 + 4, A.get(e40 + 4) + 1)
+        A.set(e40 + 5, A.get(e40 + 5) + g40)
         int c40 = nz(code[40])
         if c40 >= 4
-            cs.set(0, cs.get(0) + 1)
-            cs.set(1, cs.get(1) + g10)
-            cs.set(2, cs.get(2) + g20)
-            cs.set(3, cs.get(3) + g40)
+            A.set(e40 + 6, A.get(e40 + 6) + 1)
+            A.set(e40 + 7, A.get(e40 + 7) + g10)
+            A.set(e40 + 8, A.get(e40 + 8) + g20)
+            A.set(e40 + 9, A.get(e40 + 9) + g40)
         if c40 % 2 == 1
-            cs.set(4, cs.get(4) + 1)
-            cs.set(5, cs.get(5) + g10)
-            cs.set(6, cs.get(6) + g20)
-            cs.set(7, cs.get(7) + g40)
+            A.set(e40 + 10, A.get(e40 + 10) + 1)
+            A.set(e40 + 11, A.get(e40 + 11) + g10)
+            A.set(e40 + 12, A.get(e40 + 12) + g20)
+            A.set(e40 + 13, A.get(e40 + 13) + g40)
         if c40 % 4 >= 2
-            rec += str.format(";{0,number,#},{1,number,#.###},{2,number,#.#},{3,number,#.####},{4,number,#.####},{5,number,#.####}", time[40] / 86400000, pos52[40], rs[45], g10, g20, g40)
+            rec += ";" + str.tostring(math.floor(time[40] / 86400000)) + "," + str.tostring(pos52[40], "#.###") + "," + str.tostring(rs[45], "#.#") + "," + str.tostring(g10, "#.####") + "," + str.tostring(g20, "#.####") + "," + str.tostring(g40, "#.####")
     string out = ""
     if barstate.islast
-        out := str.format("{0},{1,number,#.#####},{2},{3,number,#.#####},{4},{5,number,#.#####},{6}", nb, s10, n10, s20, n20, s40, n40)
-        for i = 0 to 7
-            out += "," + str.tostring(cs.get(i), "#.#####")
+        out := str.tostring(nb)
+        for i = 0 to 27
+            out += "," + str.tostring(A.get(i), "#.#####")
         out += rec
     out
 '''
@@ -109,7 +107,7 @@ def pine(syms, batch):
         L.append(f'r{j} = request.security(ticker.modify("{s}", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)')
     L.append('if barstate.islast')
     for j, s in enumerate(syms):
-        L.append(f'    log.info("C|{s}|" + nz(r{j}, "NA"))')
+        L.append(f'    log.info("C|{s}|" + (na(r{j}) ? "NA" : r{j}))')
     L.append('plot(close)')
     return '\n'.join(L) + '\n'
 if __name__ == '__main__':

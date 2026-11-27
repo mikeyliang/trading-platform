@@ -1,0 +1,182 @@
+//@version=6
+indicator("Chan screen b01", overlay=false, max_bars_back=600)
+procPiv(array<int> dirs, array<float> prc, array<float> cns, int dr, float p, float cnb) =>
+    bool b1 = false
+    bool ll = false
+    int n = dirs.size()
+    if n > 0 and dirs.last() == dr
+        if (dr == 1 and p > prc.last()) or (dr == -1 and p < prc.last())
+            prc.set(n - 1, p)
+            cns.set(n - 1, cnb)
+    else
+        if n >= 3 and dr == -1
+            float fn = cns.get(n - 1) - cnb
+            float fp = cns.get(n - 3) - cns.get(n - 2)
+            if p < prc.get(n - 2)
+                ll := true
+                if fn < fp
+                    b1 := true
+        dirs.push(dr)
+        prc.push(p)
+        cns.push(cnb)
+        if dirs.size() > 6
+            dirs.shift()
+            prc.shift()
+            cns.shift()
+    [b1, ll]
+
+f() =>
+    m = ta.ema(close, 12) - ta.ema(close, 26)
+    hst = m - ta.ema(m, 9)
+    cnS = ta.cum(math.min(hst, 0))
+    rs = ta.rsi(close, 14)
+    hi252 = ta.highest(close, 252)
+    lo252 = ta.lowest(close, 252)
+    pos52 = (close - lo252) / (hi252 - lo252)
+    leftH = ta.highest(high, 5)[6]
+    rightH = ta.highest(high, 5)
+    leftL = ta.lowest(low, 5)[6]
+    rightL = ta.lowest(low, 5)
+    var dirs = array.new_int(0)
+    var prc = array.new_float(0)
+    var cns = array.new_float(0)
+    var int nb = 0
+    nb += 1
+    bool ph = nb > 11 and high[5] > leftH and high[5] >= rightH
+    bool pl = nb > 11 and low[5] < leftL and low[5] <= rightL
+    int lastDir = dirs.size() > 0 ? dirs.last() : 0
+    bool b1 = false
+    bool ll = false
+    if ph and pl and lastDir == 1
+        [a1, a2] = procPiv(dirs, prc, cns, -1, low[5], cnS[5])
+        b1 := a1
+        ll := a2
+        [x1, x2] = procPiv(dirs, prc, cns, 1, high[5], cnS[5])
+    else
+        if ph
+            [y1, y2] = procPiv(dirs, prc, cns, 1, high[5], cnS[5])
+        if pl
+            [a1, a2] = procPiv(dirs, prc, cns, -1, low[5], cnS[5])
+            b1 := a1
+            ll := a2
+    int code = (b1 ? 2 : 0) + (ll ? 1 : 0) + (pl ? 4 : 0)
+    var array<float> A = array.new_float(28, 0.0)
+    // per era e (0 = before 2000, 1 = 2000 on), offset 14*e: 0 n10,1 s10,2 n20,3 s20,4 n40,5 s40, 6 nPL,7-9 PL g10/g20/g40, 10 nLL, 11-13 LL g10/g20/g40
+    var string rec = ""
+    int e10 = time[10] >= timestamp("2000-01-01") ? 14 : 0
+    int e20 = time[20] >= timestamp("2000-01-01") ? 14 : 0
+    int e40 = time[40] >= timestamp("2000-01-01") ? 14 : 0
+    if nb - 11 >= 251
+        A.set(e10 + 0, A.get(e10 + 0) + 1)
+        A.set(e10 + 1, A.get(e10 + 1) + close / open[9] - 1)
+    if nb - 21 >= 251
+        A.set(e20 + 2, A.get(e20 + 2) + 1)
+        A.set(e20 + 3, A.get(e20 + 3) + close / open[19] - 1)
+    if nb - 41 >= 251
+        g10 = close[30] / open[39] - 1
+        g20 = close[20] / open[39] - 1
+        g40 = close / open[39] - 1
+        A.set(e40 + 4, A.get(e40 + 4) + 1)
+        A.set(e40 + 5, A.get(e40 + 5) + g40)
+        int c40 = nz(code[40])
+        if c40 >= 4
+            A.set(e40 + 6, A.get(e40 + 6) + 1)
+            A.set(e40 + 7, A.get(e40 + 7) + g10)
+            A.set(e40 + 8, A.get(e40 + 8) + g20)
+            A.set(e40 + 9, A.get(e40 + 9) + g40)
+        if c40 % 2 == 1
+            A.set(e40 + 10, A.get(e40 + 10) + 1)
+            A.set(e40 + 11, A.get(e40 + 11) + g10)
+            A.set(e40 + 12, A.get(e40 + 12) + g20)
+            A.set(e40 + 13, A.get(e40 + 13) + g40)
+        if c40 % 4 >= 2
+            rec += ";" + str.tostring(math.floor(time[40] / 86400000)) + "," + str.tostring(pos52[40], "#.###") + "," + str.tostring(rs[45], "#.#") + "," + str.tostring(g10, "#.####") + "," + str.tostring(g20, "#.####") + "," + str.tostring(g40, "#.####")
+    string out = ""
+    if barstate.islast
+        out := str.tostring(nb)
+        for i = 0 to 27
+            out += "," + str.tostring(A.get(i), "#.#####")
+        out += rec
+    out
+r0 = request.security(ticker.modify("AJG", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r1 = request.security(ticker.modify("AIZ", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r2 = request.security(ticker.modify("T", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r3 = request.security(ticker.modify("ATO", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r4 = request.security(ticker.modify("ADSK", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r5 = request.security(ticker.modify("ADP", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r6 = request.security(ticker.modify("AZO", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r7 = request.security(ticker.modify("AVY", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r8 = request.security(ticker.modify("AXON", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r9 = request.security(ticker.modify("BKR", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r10 = request.security(ticker.modify("BALL", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r11 = request.security(ticker.modify("BAC", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r12 = request.security(ticker.modify("BAX", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r13 = request.security(ticker.modify("BDX", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r14 = request.security(ticker.modify("BRK-B", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r15 = request.security(ticker.modify("BBY", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r16 = request.security(ticker.modify("TECH", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r17 = request.security(ticker.modify("BIIB", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r18 = request.security(ticker.modify("BLK", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r19 = request.security(ticker.modify("BX", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r20 = request.security(ticker.modify("XYZ", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r21 = request.security(ticker.modify("BE", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r22 = request.security(ticker.modify("BNY", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r23 = request.security(ticker.modify("BA", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r24 = request.security(ticker.modify("BKNG", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r25 = request.security(ticker.modify("BSX", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r26 = request.security(ticker.modify("BMY", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r27 = request.security(ticker.modify("BR", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r28 = request.security(ticker.modify("BRO", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r29 = request.security(ticker.modify("BF-B", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r30 = request.security(ticker.modify("BG", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r31 = request.security(ticker.modify("BXP", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r32 = request.security(ticker.modify("CHRW", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r33 = request.security(ticker.modify("CDNS", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r34 = request.security(ticker.modify("CPT", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r35 = request.security(ticker.modify("COF", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r36 = request.security(ticker.modify("CAH", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r37 = request.security(ticker.modify("CCL", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r38 = request.security(ticker.modify("CARR", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r39 = request.security(ticker.modify("CVNA", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+if barstate.islast
+    log.info("C|AJG|" + (na(r0) ? "NA" : r0))
+    log.info("C|AIZ|" + (na(r1) ? "NA" : r1))
+    log.info("C|T|" + (na(r2) ? "NA" : r2))
+    log.info("C|ATO|" + (na(r3) ? "NA" : r3))
+    log.info("C|ADSK|" + (na(r4) ? "NA" : r4))
+    log.info("C|ADP|" + (na(r5) ? "NA" : r5))
+    log.info("C|AZO|" + (na(r6) ? "NA" : r6))
+    log.info("C|AVY|" + (na(r7) ? "NA" : r7))
+    log.info("C|AXON|" + (na(r8) ? "NA" : r8))
+    log.info("C|BKR|" + (na(r9) ? "NA" : r9))
+    log.info("C|BALL|" + (na(r10) ? "NA" : r10))
+    log.info("C|BAC|" + (na(r11) ? "NA" : r11))
+    log.info("C|BAX|" + (na(r12) ? "NA" : r12))
+    log.info("C|BDX|" + (na(r13) ? "NA" : r13))
+    log.info("C|BRK-B|" + (na(r14) ? "NA" : r14))
+    log.info("C|BBY|" + (na(r15) ? "NA" : r15))
+    log.info("C|TECH|" + (na(r16) ? "NA" : r16))
+    log.info("C|BIIB|" + (na(r17) ? "NA" : r17))
+    log.info("C|BLK|" + (na(r18) ? "NA" : r18))
+    log.info("C|BX|" + (na(r19) ? "NA" : r19))
+    log.info("C|XYZ|" + (na(r20) ? "NA" : r20))
+    log.info("C|BE|" + (na(r21) ? "NA" : r21))
+    log.info("C|BNY|" + (na(r22) ? "NA" : r22))
+    log.info("C|BA|" + (na(r23) ? "NA" : r23))
+    log.info("C|BKNG|" + (na(r24) ? "NA" : r24))
+    log.info("C|BSX|" + (na(r25) ? "NA" : r25))
+    log.info("C|BMY|" + (na(r26) ? "NA" : r26))
+    log.info("C|BR|" + (na(r27) ? "NA" : r27))
+    log.info("C|BRO|" + (na(r28) ? "NA" : r28))
+    log.info("C|BF-B|" + (na(r29) ? "NA" : r29))
+    log.info("C|BG|" + (na(r30) ? "NA" : r30))
+    log.info("C|BXP|" + (na(r31) ? "NA" : r31))
+    log.info("C|CHRW|" + (na(r32) ? "NA" : r32))
+    log.info("C|CDNS|" + (na(r33) ? "NA" : r33))
+    log.info("C|CPT|" + (na(r34) ? "NA" : r34))
+    log.info("C|COF|" + (na(r35) ? "NA" : r35))
+    log.info("C|CAH|" + (na(r36) ? "NA" : r36))
+    log.info("C|CCL|" + (na(r37) ? "NA" : r37))
+    log.info("C|CARR|" + (na(r38) ? "NA" : r38))
+    log.info("C|CVNA|" + (na(r39) ? "NA" : r39))
+plot(close)
