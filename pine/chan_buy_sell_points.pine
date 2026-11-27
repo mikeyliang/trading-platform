@@ -31,7 +31,10 @@
 //   1981-1999 (12 older tickers, never used before): Bottom? -0.9, ★ -1.6, ⚡ (1990-99, 40 signals) -0.5 pts. Did not hold.
 //   6 fresh funds 2000-2026 (CLF, IWN, IWO, SPHB, SPLV, Russell 2000): Bottom? +1.7, ★ +3.3, ⚡ +6.1. Held, but small.
 //   Selling at the next Top?, the next swing high, or a close under the 20-day average: none beat holding 20 bars.
-//   So ★ and ⚡ are kept as context, not as proven buy rules. The dotted hold line marks the 20 bars the tests used.
+//   579 fresh S&P 500 / Nasdaq 100 stocks and ETFs, 2000-2026 (22,044 Bottom? labels, run in TradingView):
+//     Bottom? +0.5, ★ +1.0, ⚡ +1.7 pts, but none reliable (t under 1: the gains bunch into a few panic months),
+//     and Bottom? beat a plain lower low by only +0.25 pts. Before 2000 the same stocks show about 0.
+//   So no label is a buy rule on its own: read them as chart context. The dotted hold line marks the 20 bars the tests used.
 // The scorecard shows the same record for the chart you are on.
 indicator("Chan-style Buy/Sell Points", shorttitle = "ChanBS", overlay = true,
      max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 2000)
@@ -79,8 +82,8 @@ gR = "Risk lines (latest buy point)"
 riskFor  = input.string("Off", "Draw for", options = ["Off", "Starred Bottom? only", "Every Bottom? (B1)", "All buy points"], group = gR,
      tooltip = "Entry at the confirm close, stop at the swing low, 1R and 2R above. In the 45-ticker test a stop under the swing low was hit on 36% of B1 trades and lowered the average result, so treat these as reference levels.")
 riskBars = input.int(40, "Keep for (bars)", minval = 5, maxval = 500, group = gR)
-holdOn   = input.bool(true, "Hold window after each Bottom?", group = gR, inline = "hold")
-holdN    = input.int(20, "bars", minval = 2, maxval = 250, group = gR, inline = "hold",
+holdOn   = input.bool(true, "Hold window after each Bottom? (bars)", group = gR, inline = "hold")
+holdN    = input.int(20, "", minval = 2, maxval = 250, group = gR, inline = "hold",
      tooltip = "Dotted line from the Bottom? confirm to the end of the hold the tests used. Selling at the next Top?, the next swing high or a close under the 20-day average all did worse than simply holding 20 bars. The status panel counts the days.")
 
 gT = "Panels"
@@ -680,7 +683,7 @@ if showKey and barstate.islast
     f_key(5, nS2, color.new(cSell, 25), "The bounce after a possible top stayed below it")
     f_key(6, nS3, color.new(cSell, 25), "Price left a zone downward and the bounce stayed below it")
     f_key(7, "★", cBuy, "Possible bottom while the stock itself is beaten down")
-    f_key(10, "⚡", cBuy, "Possible bottom while market fear is high (VIX 25+): best in 2000-26, not in the 1990s")
+    f_key(10, "⚡", cBuy, "Possible bottom while market fear is high (VIX 25+): not a proven edge")
     f_key(8, nEarly, color.new(cBuy, 55), "Early guess, not confirmed yet. Disappears if the low breaks")
     f_key(9, "Zone", color.new(cZone, 30), "Yellow box: price going sideways, swings overlapping")
 
