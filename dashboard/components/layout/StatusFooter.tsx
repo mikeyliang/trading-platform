@@ -30,8 +30,8 @@ export function StatusFooter() {
       <StatusDot state={ib} label={ibLabel(ib)} />
       <StatusDot state={ws} label={wsLabel(ws)} />
       <StatusDot state={api} label={apiLabel(api)} />
-      <span className="ml-auto flex items-center gap-3">
-        <span className="flex items-center gap-1.5">
+      <span className="ml-auto hidden sm:flex items-center gap-3">
+        <span className="hidden sm:flex items-center gap-1.5">
           <span
             aria-hidden
             className={cn("h-1.5 w-1.5 rounded-full", session.open ? "bg-status-lime-text" : "bg-foreground-icon-quaternary")}
@@ -39,8 +39,8 @@ export function StatusFooter() {
           {session.label} <span className="text-text-secondary">{session.state}</span>
         </span>
         <Sep />
-        <span suppressHydrationWarning className="tabular">{now ? formatTime(now) : "--:--:--"} ET</span>
-        <Sep />
+        <span suppressHydrationWarning className="tabular whitespace-nowrap">{now ? formatTime(now) : "--:--:--"} ET</span>
+        <span className="hidden sm:inline"><Sep /></span>
         <span suppressHydrationWarning className="hidden sm:inline">
           upd {lastCheckedAt ? formatRelative(lastCheckedAt) : "--"}
         </span>
@@ -67,19 +67,19 @@ function StatusDot({ state, label }: { state: ConnState; label: string }) {
           <span className={cn("absolute inset-0 rounded-full animate-ping opacity-75", color)} />
         )}
       </span>
-      <span className={cn("", text)}>{label}</span>
+      <span className={cn("whitespace-nowrap", text)}>{label}</span>
     </span>
   );
 }
 
 function ibLabel(s: ConnState) {
-  return s === "connected" ? "IB" : s === "reconnecting" ? "IB reconnecting" : "IB offline";
+  return s === "connected" ? "Broker" : s === "reconnecting" ? "Broker reconnecting" : "Broker offline";
 }
 function wsLabel(s: ConnState) {
-  return s === "connected" ? "Stream" : s === "reconnecting" ? "Stream reconnecting" : "Stream down";
+  return s === "connected" ? "Live prices" : s === "reconnecting" ? "Prices reconnecting" : "Prices paused";
 }
 function apiLabel(s: ConnState) {
-  return s === "connected" ? "API" : s === "reconnecting" ? "API checking" : "API down";
+  return s === "connected" ? "Server" : s === "reconnecting" ? "Server checking" : "Server offline";
 }
 
 function Sep() {

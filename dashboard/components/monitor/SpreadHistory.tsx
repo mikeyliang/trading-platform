@@ -231,7 +231,7 @@ function VixCard({ s }: { s: RegimeStrategySummary }) {
               {data.map((d) => (
                 <Cell key={d.bucket} fill={d.pct > overall * 1.3 ? c.down : c.accent} fillOpacity={d.n < 15 ? 0.45 : 0.9} />
               ))}
-              <LabelList dataKey="n" position="top" formatter={(v: number) => `n=${v}`} fill={c.axisText} fontSize={10} />
+              <LabelList dataKey="n" position="top" formatter={(v: number) => `n=${v}`} fill={c.axisText} fontSize={12} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>

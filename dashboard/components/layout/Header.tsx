@@ -23,6 +23,9 @@ export function Header({ onMenuClick }: { onMenuClick?: () => void } = {}) {
   // The chart already heads Home and the chart page with this quote.
   const chartOnPage = pathname === "/" || !!pathname?.startsWith("/chart");
   const mode = health?.mode?.toUpperCase() ?? "PAPER";
+  // The robot trades practice money: the broker account's mode, and its
+  // connection pill, would read as the robot's.
+  const botPage = pathname === "/bot";
   const q = quotes[activeSymbol];
 
   return (
@@ -52,10 +55,12 @@ export function Header({ onMenuClick }: { onMenuClick?: () => void } = {}) {
       <div className="ml-auto flex items-center gap-2">
         {/* Header chips only when all is well: when IBKR is down the banner
             below says so once, and the footer keeps the per-link dots. */}
-        {health?.ib_connected && <ConnectionPill />}
-        <Badge variant={mode === "LIVE" ? "warning" : "muted"} title={mode === "LIVE" ? "Real money" : "Paper account"}>
-          {mode === "LIVE" ? "Live" : "Paper"}
-        </Badge>
+        {health?.ib_connected && !botPage && <ConnectionPill />}
+        {!botPage && health && (
+          <Badge variant={mode === "LIVE" ? "warning" : "muted"} title={mode === "LIVE" ? "Your broker account holds real money" : "Your broker account is a practice account"}>
+            {mode === "LIVE" ? "Live account" : "Paper account"}
+          </Badge>
+        )}
         {chatAvailable && (
           <Tooltip>
             <TooltipTrigger asChild>

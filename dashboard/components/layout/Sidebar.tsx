@@ -9,6 +9,7 @@ import {
   RiDashboardLine,
   RiEqualizerLine,
   RiFlaskLine,
+  RiHeartPulseLine,
   RiHistoryLine,
   RiLayoutColumnLine,
   RiPercentLine,
@@ -34,42 +35,23 @@ interface NavGroup {
   items: NavEntry[];
 }
 
-// Four groups, mirroring how a session runs: watch the book, look for the
-// next trade, study what works, then review what happened. Every label means
-// one thing: the replayed spread odds and the filled-trade log used to share
-// the name "History". Settings is pinned to the bottom.
-const groups: NavGroup[] = [
-  {
-    name: "Desk",
-    items: [
-      { href: "/", icon: RiDashboardLine, label: "Home" },
-      { href: "/monitor", icon: RiPulseLine, label: "Monitor" },
-    ],
-  },
-  {
-    name: "Market",
-    items: [
-      { href: "/screener", icon: RiEqualizerLine, label: "Screener" },
-      { href: "/trade/chain", icon: RiLayoutColumnLine, label: "Chain" },
-      { href: "/microstructure", icon: RiStackLine, label: "Depth" },
-    ],
-  },
-  {
-    name: "Study",
-    items: [
-      { href: "/odds", icon: RiPercentLine, label: "Odds" },
-      { href: "/backtest", icon: RiFlaskLine, label: "Simulate" },
-      { href: "/agents", icon: RiBrainLine, label: "Agents" },
-      { href: "/bot", icon: RiRobot2Line, label: "Bot" },
-    ],
-  },
-  {
-    name: "Review",
-    items: [
-      { href: "/trade/history", icon: RiHistoryLine, label: "Trades" },
-      { href: "/journal", icon: RiBookOpenLine, label: "Journal" },
-    ],
-  },
+// The everyday pages up top; the research tools fold under "More tools".
+const main: NavEntry[] = [
+  { href: "/status", icon: RiHeartPulseLine, label: "Status" },
+  { href: "/bot", icon: RiRobot2Line, label: "Robot" },
+  { href: "/", icon: RiDashboardLine, label: "Home" },
+  { href: "/trade/history", icon: RiHistoryLine, label: "Trades" },
+  { href: "/journal", icon: RiBookOpenLine, label: "Journal" },
+];
+
+const tools: NavEntry[] = [
+  { href: "/monitor", icon: RiPulseLine, label: "Monitor" },
+  { href: "/screener", icon: RiEqualizerLine, label: "Screener" },
+  { href: "/trade/chain", icon: RiLayoutColumnLine, label: "Option chain" },
+  { href: "/microstructure", icon: RiStackLine, label: "Depth" },
+  { href: "/odds", icon: RiPercentLine, label: "Odds" },
+  { href: "/backtest", icon: RiFlaskLine, label: "Simulate" },
+  { href: "/agents", icon: RiBrainLine, label: "Agents" },
 ];
 
 interface SidebarProps {
@@ -84,6 +66,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
   const path = usePathname();
   const { health } = useHealth();
   const connected = !!health?.ib_connected;
+  const inTools = tools.some((n) => isActive(path, n.href));
 
   return (
     <aside
@@ -105,15 +88,21 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
         <span className="text-body-medium text-text-primary leading-5 truncate">Trading Terminal</span>
       </Link>
 
-      <nav className="flex-1 flex flex-col gap-4 pt-2 overflow-y-auto">
-        {groups.map((g) => (
-          <div key={g.name} className="flex flex-col gap-0.5">
-            <div className="px-2 pb-1 text-caption-1-medium text-text-tertiary select-none">{g.name}</div>
-            {g.items.map((n) => (
+      <nav className="flex-1 flex flex-col gap-0.5 pt-2 overflow-y-auto">
+        {main.map((n) => (
+          <NavItem key={n.href} {...n} active={isActive(path, n.href)} onNavigate={onMobileClose} />
+        ))}
+        {/* Remounts on the active state so a tool page is never hidden. */}
+        <details key={String(inTools)} open={inTools || undefined} className="mt-3">
+          <summary className="cursor-pointer select-none rounded-2lg px-2 py-1 text-body-2-medium text-text-tertiary hover:text-text-primary">
+            More tools
+          </summary>
+          <div className="mt-1 flex flex-col gap-0.5">
+            {tools.map((n) => (
               <NavItem key={n.href} {...n} active={isActive(path, n.href)} onNavigate={onMobileClose} />
             ))}
           </div>
-        ))}
+        </details>
       </nav>
 
       <div className="flex flex-col gap-2 pt-2 border-t border-separator-border">

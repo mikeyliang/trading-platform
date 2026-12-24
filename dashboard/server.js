@@ -17,6 +17,7 @@
 const { createServer } = require("http");
 const { parse } = require("url");
 const net = require("net");
+const { createHash, timingSafeEqual } = require("crypto");
 const next = require("next");
 
 const dev = process.env.NODE_ENV !== "production";
@@ -38,6 +39,19 @@ function isApiWs(pathname) {
   );
 }
 
+// Upgrades never pass through middleware.ts, so the login is checked here too.
+// Only the admin gets sockets; with no passwords set everything is open.
+function mayUpgrade(req) {
+  const admin = process.env.DASHBOARD_ADMIN_PASSWORD;
+  if (!admin) return !process.env.DASHBOARD_VIEWER_PASSWORD;
+  const equal = (a, b) =>
+    timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
+  const token = createHash("sha256").update(`ws:${admin}`).digest("hex");
+  const cookie = /(?:^|;\s*)ws_auth=([0-9a-f]+)/.exec(req.headers.cookie || "")?.[1] || "";
+  const basic = `Basic ${Buffer.from(`admin:${admin}`).toString("base64")}`;
+  return equal(cookie, token) || equal(req.headers.authorization || "", basic);
+}
+
 const app = next({ dev, hostname: "0.0.0.0", port });
 const handle = app.getRequestHandler();
 const upgradeHandler = app.getUpgradeHandler();
@@ -47,6 +61,13 @@ app.prepare().then(() => {
 
   server.on("upgrade", (req, socket, head) => {
     const { pathname } = parse(req.url);
+
+    // Next proxies rewritten paths on upgrade too, so only its own dev
+    // socket goes through without a login.
+    if (!pathname.startsWith("/_next/") && !mayUpgrade(req)) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      return;
+    }
 
     if (!isApiWs(pathname)) {
       // Next.js HMR (/_next/webpack-hmr) and anything else.

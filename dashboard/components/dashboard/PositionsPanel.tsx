@@ -23,6 +23,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ToggleGroup } from "@/components/ui/toggle-group";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useHealth } from "@/lib/health";
 import { Logo } from "@/components/ui/logo";
 
 import { TableSkeletonRows } from "@/components/ui/skeleton";
@@ -46,6 +47,10 @@ export const PositionsPanel = memo(function PositionsPanel({ symbolFilter: initi
   const setStorePositions = useStore((s) => s.setPositions);
   const [spreads, setSpreads] = useState<Spread[]>([]);
   const [trades, setTrades] = useState<Trade[]>([]);
+
+  // Unreachable is not the same as empty.
+  const { apiReachable } = useHealth();
+  const offline = apiReachable === false;
 
   const [loaded, setLoaded] = useState({ positions: false, spreads: false, trades: false });
 
@@ -233,8 +238,8 @@ export const PositionsPanel = memo(function PositionsPanel({ symbolFilter: initi
         ) : positions.length === 0 ? (
           <EmptyState
             icon={Briefcase}
-            title="No open positions"
-            description="They show here as soon as you open one."
+            title={offline ? "Can't reach the server" : "No open positions"}
+            description={offline ? "We don't know what you hold right now." : "They show here as soon as you open one."}
           />
         ) : filteredPositions.length === 0 ? (
           <FilterEmpty
@@ -252,8 +257,8 @@ export const PositionsPanel = memo(function PositionsPanel({ symbolFilter: initi
         ) : spreads.length === 0 ? (
           <EmptyState
             icon={Layers}
-            title="No open spreads"
-            description="The Rule One card on RUT or SPX shows the next strike."
+            title={offline ? "Can't reach the server" : "No open spreads"}
+            description={offline ? "We don't know what is open right now." : "The Rule One card on RUT or SPX shows the next strike."}
             action={
               <Link
                 href="/chart/RUT"
@@ -276,8 +281,8 @@ export const PositionsPanel = memo(function PositionsPanel({ symbolFilter: initi
         ) : trades.length === 0 ? (
           <EmptyState
             icon={Activity}
-            title="No trades yet"
-            description="Fills from your connected broker show up here."
+            title={offline ? "Can't reach the server" : "No trades yet"}
+            description={offline ? "We don't know what you hold right now." : "Fills from your connected broker show up here."}
           />
         ) : filteredTrades.length === 0 ? (
           <FilterEmpty label={`No trades match "${symbolQ}"`} onClear={clearAll} />

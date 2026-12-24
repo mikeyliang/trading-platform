@@ -7,8 +7,8 @@ import { resolveApiBase } from "./api-base";
 // Resolve the API origin at call time (env override → Coder port-swap →
 // same-origin). See lib/api-base.ts. No Next.js proxy involved.
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${resolveApiBase()}${path}`, { cache: "no-store" });
+async function get<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${resolveApiBase()}${path}`, { cache: "no-store", ...init });
   if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
   return res.json();
 }
@@ -140,7 +140,9 @@ export const api = {
     get<NewsAnalystRead>(`/api/news-analyst/${encodeURIComponent(symbol)}`),
 
   // trading bot
-  botStatus: () => get<BotSnapshot>("/api/bot/status"),
+  // Times out so a hung server reads as unreachable, not as old facts.
+  botStatus: () => get<BotSnapshot>("/api/bot/status", { signal: AbortSignal.timeout(15000) }),
+  tradingViewInfo: () => get<TradingViewInfo>("/api/tradingview/info"),
   botStart: (req: Partial<BotSnapshot["config"]> & { force?: boolean }) =>
     post<BotSnapshot>("/api/bot/start", req),
   botStop: () => post<BotSnapshot>("/api/bot/stop", {}),
@@ -1454,8 +1456,10 @@ export interface BotPosition {
   entry_price: number;
   entry_time: string;
   stop: number;
-  target: number;
+  /** null for TradingView positions, which exit on an alert. */
+  target: number | null;
   last_price: number;
+  source?: "tradingview";
   entry_score: number;
   entry_reasons: string[];
   news_bias: number | null;
@@ -1478,13 +1482,43 @@ export interface BotClosedTrade {
 
 export interface BotDecision {
   time: string;
-  kind: "entry" | "exit" | "blocked" | "news" | "data" | "error" | "lifecycle";
+  kind: "entry" | "exit" | "blocked" | "news" | "data" | "error" | "lifecycle" | "alert" | "regime";
   symbol: string;
   message: string;
   score?: number;
   news_bias?: number | null;
   pnl?: number;
   qty?: number;
+}
+
+export type SignalSource = "builtin" | "tradingview";
+
+export interface BotCheck {
+  id: "robot" | "broker" | "prices" | "alerts";
+  /** null = not applicable right now (market closed, not needed). */
+  ok: boolean | null;
+  label: string;
+  detail: string;
+}
+
+export interface BotHealth {
+  verdict: "ok" | "attention" | "off";
+  checks: BotCheck[];
+}
+
+export interface BotAlert {
+  time: string;
+  ticker: string;
+  action: "buy" | "sell" | "exit";
+  price: number | null;
+  result: "filled" | "ignored" | "rejected";
+  message: string;
+}
+
+export interface TradingViewInfo {
+  configured: boolean;
+  webhook_path: string;
+  template: string;
 }
 
 export interface BotSnapshot {
@@ -1498,7 +1532,13 @@ export interface BotSnapshot {
     max_positions: number;
     news_gate: boolean;
     news_block_below: number;
+    signal_source?: SignalSource;
   };
+  // Newer API fields; absent on an older server.
+  mode?: "paper" | "live";
+  health?: BotHealth;
+  today?: { pnl: number; pnl_pct?: number; trades: number; entries: number; exits: number };
+  alerts?: BotAlert[];
   validated_by: string | null;
   started_at: string | null;
   last_cycle_at: string | null;

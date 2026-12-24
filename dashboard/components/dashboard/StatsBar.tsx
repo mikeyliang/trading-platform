@@ -54,7 +54,7 @@ export const StatsBar = memo(function StatsBar() {
       aria-label="Account summary"
       className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-3xl border border-border-button-default bg-background-primary-default shadow-card shrink-0 overflow-hidden"
     >
-      <Tile label="Net liquidation" lead loading={loading}>
+      <Tile label="Account value" lead loading={loading}>
         {account ? (
           <>
             <Value lead>{fmtCurrency(equity)}</Value>
@@ -65,13 +65,13 @@ export const StatsBar = memo(function StatsBar() {
         )}
       </Tile>
 
-      <Tile label="Unrealized P&L" loading={loading}>
+      <Tile label="Open gain or loss" loading={loading}>
         {positions !== null ? (
           <>
             <Signed value={book.upnl} />
             <Hint>
               {upnlPctOfEquity != null
-                ? `${upnlPctOfEquity >= 0 ? "+" : "−"}${Math.abs(upnlPctOfEquity).toFixed(2)}% of net liq`
+                ? `${upnlPctOfEquity >= 0 ? "+" : "−"}${Math.abs(upnlPctOfEquity).toFixed(2)}% of account`
                 : "Open positions"}
             </Hint>
           </>
@@ -80,7 +80,7 @@ export const StatsBar = memo(function StatsBar() {
         )}
       </Tile>
 
-      <Tile label="Realized P&L" loading={loading}>
+      <Tile label="Closed gain or loss" loading={loading}>
         {account ? (
           <>
             <Signed value={realized} />
@@ -210,7 +210,7 @@ function Tile({
   return (
     <div
       className={cn(
-        "flex flex-col justify-start gap-0.5 min-w-0 h-[76px] px-4 py-3 border-separator-border",
+        "flex flex-col justify-start gap-0.5 min-w-0 min-h-[76px] px-4 py-3 border-separator-border",
         "border-b lg:border-b-0",
         !last && "border-r",
         lead && "bg-background-secondary-default"

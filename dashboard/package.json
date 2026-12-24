@@ -27,7 +27,7 @@
     "date-fns": "^3.6.0",
     "lightweight-charts": "^4.2.0",
     "motion": "^12.42.2",
-    "next": "14.2.5",
+    "next": "14.2.35",
     "react": "^18.3.1",
     "react-aria-components": "^1.17.0",
     "react-dom": "^18.3.1",
@@ -47,7 +47,7 @@
     "@types/react-dom": "^18.3.0",
     "autoprefixer": "^10.4.19",
     "eslint": "^8.57.0",
-    "eslint-config-next": "14.2.5",
+    "eslint-config-next": "14.2.35",
     "postcss": "^8.4.40",
     "tailwindcss": "^4.1.14",
     "typescript": "^5.5.3"

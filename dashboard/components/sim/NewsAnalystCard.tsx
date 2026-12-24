@@ -82,7 +82,7 @@ export function NewsAnalystCard({ symbol }: { symbol: string }) {
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant="down" className="gap-1">
               <RiErrorWarningFill size={14} aria-hidden />
-              {error.includes("503") ? "No OpenRouter key configured" : "Read failed"}
+              {error.includes("503") ? "AI news isn't set up" : "Couldn't read the news"}
             </Badge>
             <Button variant="secondary" size="sm" onClick={() => load(symbol)}>Retry</Button>
           </div>

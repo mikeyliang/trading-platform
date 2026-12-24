@@ -62,3 +62,10 @@ export function signalColor(signal: string): string {
   if (signal === "SELL") return "text-status-rose-text";
   return "text-text-tertiary";
 }
+
+/** Gain or loss in dollars with an explicit sign: "+$12.00", "-$3.10", "$0.00". */
+export function fmtGain(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "n/a";
+  if (Math.abs(n) < 0.005) return "$0.00";
+  return (n > 0 ? "+" : "") + fmtCurrency(n);
+}

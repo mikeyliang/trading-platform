@@ -16,18 +16,18 @@ export function ConnectionToasts() {
     const previous = prev.current;
     prev.current = { ib, ws, api };
 
-    handle("IBKR", previous?.ib, ib, "ib", wasDown.current,
-      "Gateway connection restored, market data resuming.",
-      "IBKR gateway dropped, automatically retrying.",
-      "IBKR gateway is offline. Log in via VNC (port 5900) to reconnect.");
-    handle("Stream", previous?.ws, ws, "ws", wasDown.current,
-      "Live data stream reconnected.",
-      "Live stream dropped, automatically retrying.",
-      "Live stream offline. Falling back to REST polling.");
-    handle("API", previous?.api, api, "api", wasDown.current,
-      "Trading API back online.",
-      "Trading API unreachable, retrying.",
-      "Trading API offline, backend may be down.");
+    handle("Broker", previous?.ib, ib, "ib", wasDown.current,
+      "Live prices are back.",
+      "Lost the broker connection, trying again.",
+      "Live prices are paused until the broker reconnects.");
+    handle("Live prices", previous?.ws, ws, "ws", wasDown.current,
+      "Updating live again.",
+      "Live updates dropped, trying again.",
+      "Updating more slowly for now.");
+    handle("Server", previous?.api, api, "api", wasDown.current,
+      "The trading server is back.",
+      "Can't reach the trading server, trying again.",
+      "Can't reach the trading server.");
   }, [ib, ws, api]);
 
   return null;

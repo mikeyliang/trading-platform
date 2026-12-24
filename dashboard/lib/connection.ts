@@ -88,13 +88,13 @@ export function useConnectionStatus(): ConnectionStatus {
   );
 
   const ibLabel =
-    ib === "connected" ? "IBKR Connected"
-      : ib === "reconnecting" ? "IBKR Reconnecting"
-        : "IBKR Disconnected";
+    ib === "connected" ? "Broker connected"
+      : ib === "reconnecting" ? "Broker reconnecting"
+        : "Broker disconnected";
   const ibDescription =
-    ib === "connected" ? "Gateway authenticated · market data streaming"
-      : ib === "reconnecting" ? "Waiting for IB Gateway to come back online…"
-        : "Log in to IB Gateway (VNC port 5900) — the dashboard will reconnect automatically.";
+    ib === "connected" ? "Live prices are coming in."
+      : ib === "reconnecting" ? "Trying to reconnect."
+        : "Live prices are paused until you sign in to IB Gateway.";
 
   return { ib, ws, api, overall, ibLabel, ibDescription };
 }

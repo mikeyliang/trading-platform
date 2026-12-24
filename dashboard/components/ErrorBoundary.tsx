@@ -50,9 +50,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-caption-1-regular font-medium text-text-primary">
               {this.props.label ? `${this.props.label} failed to load` : 'Something went wrong'}
             </p>
-            <p className="text-caption-1-regular text-text-tertiary max-w-md leading-relaxed">
+            <details className="text-caption-1-regular text-text-tertiary max-w-md leading-relaxed">
+              <summary className="cursor-pointer">Details</summary>
               {this.state.error?.message || 'An unexpected error occurred while rendering this section.'}
-            </p>
+            </details>
           </div>
           <button
             type="button"

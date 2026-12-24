@@ -49,26 +49,33 @@ function BannerImpl({
   retry: () => Promise<void>;
   retrying: boolean;
 }) {
-  const label = apiDown ? "API offline" : "IBKR offline";
+  const label = apiDown ? "Server offline" : "Broker offline";
   const message = apiDown
-    ? "The trading API can't be reached. The backend container may be down."
-    : "Log in to IBKR Gateway over VNC (port 5900). Quotes, chains and positions come back on their own.";
+    ? "Can't reach the trading server. What you see may be out of date."
+    : "Not connected to your broker. Live prices and account figures are paused.";
+  const detail = apiDown
+    ? "Check that the API service is running."
+    : "Sign in to IB Gateway on the computer that runs it. Data comes back on its own.";
   const Icon = apiDown ? WifiOff : AlertTriangle;
 
   return (
     // A quiet row, not a coloured block: the icon carries the tone, the text
     // stays neutral, and it sits on the same surface as every other panel.
     <div
-      className="flex items-center gap-3 pl-3 pr-1.5 h-10 rounded-2xl border border-border-button-default bg-background-primary-default text-body-2-regular shrink-0 animate-fade-in"
+      className="flex items-center gap-3 pl-3 pr-1.5 py-2 min-h-10 rounded-2xl border border-border-button-default bg-background-primary-default text-body-2-regular shrink-0 animate-fade-in"
     >
       <Icon size={16} className={cn("shrink-0", apiDown ? "text-status-rose-text" : "text-status-yellow-text")} />
       {/* Only the label and message are announced; the ticking "checked ago"
           stays outside the live region so a screen reader does not repeat it
           every second during an outage. */}
-      <div role="status" className="flex-1 flex items-center gap-2 min-w-0">
+      <div role="status" className="flex-1 flex flex-wrap items-center gap-x-2 min-w-0">
         <span className="text-body-2-medium text-text-primary shrink-0">{label}</span>
-        <span className="text-text-secondary truncate">{message}</span>
+        <span className="text-text-secondary">{message}</span>
       </div>
+      <details className="relative shrink-0 text-caption-1-regular text-text-tertiary">
+        <summary className="cursor-pointer select-none">Details</summary>
+        <p className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-border-button-default bg-background-primary-default p-2 shadow-dropdown">{detail}</p>
+      </details>
       {lastCheckedAt && (
         <span className="text-text-tertiary tabular hidden sm:inline">
           checked {fmtAgo(now - lastCheckedAt)}
