@@ -19,50 +19,50 @@
 //   Bull Div at a swing low +1.2 (2000-26) but -1.4 (1981-99). Bear Div about 0.
 //   So none of these is a buy or sell rule on its own. Use them to read the chart: where the swings are, where a low must hold,
 //   and when a zone breaks. The optional scorecard shows what followed each label on the chart you are on.
-indicator("Chan Points v5", shorttitle = "Chan5", overlay = true,
+indicator("Chan Points v5", shorttitle = "Chan5", overlay = true, behind_chart = false,
      max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 2000)
 
 // ───────────────────────── inputs ─────────────────────────
 gP = "Swings"
-leftLen  = input.int(5, "Pivot bars on the left", minval = 2, maxval = 50, group = gP)
-confirmN = input.int(5, "Confirm after (bars)", minval = 2, maxval = 50, group = gP, tooltip = "A swing is confirmed, and its point printed, this many bars after the turn.")
-warnN    = input.int(3, "Early warning after (bars)", minval = 1, maxval = 49, group = gP)
-fastL    = input.int(12, "MACD fast", group = gP, inline = "macd")
-slowL    = input.int(26, "slow", group = gP, inline = "macd")
-sigL     = input.int(9, "signal", group = gP, inline = "macd")
+leftLen  = input.int(5, "Pivot bars on the left", minval = 2, maxval = 50, group = gP, display = display.none)
+confirmN = input.int(5, "Confirm after (bars)", minval = 2, maxval = 50, group = gP, tooltip = "A swing is confirmed, and its point printed, this many bars after the turn.", display = display.none)
+warnN    = input.int(3, "Early warning after (bars)", minval = 1, maxval = 49, group = gP, display = display.none)
+fastL    = input.int(12, "MACD fast", group = gP, inline = "macd", display = display.none)
+slowL    = input.int(26, "slow", group = gP, inline = "macd", display = display.none)
+sigL     = input.int(9, "signal", group = gP, inline = "macd", display = display.none)
 
 gS = "What to show"
-wording   = input.string("Codes (b1, s1)", "Label text", options = ["Codes (b1, s1)", "Words (Buy 1, Sell 1)"], group = gS)
-lblSize   = input.string("Small", "Marker size", options = ["Tiny", "Small", "Normal"], group = gS)
-showPts   = input.bool(true, "Buy / sell points", group = gS, inline = "a")
-showWarn  = input.bool(true, "Early b? / s?", group = gS, inline = "a")
-keepWarn  = input.bool(false, "Keep old warnings", group = gS, inline = "a", tooltip = "Off: a b? / s? disappears once the swing confirms or breaks. On: old warnings stay on the chart like in the video.")
-showDivT  = input.bool(true, "Bull / Bear Div", group = gS, inline = "b")
-showRun   = input.bool(true, "Run count", group = gS, inline = "b")
-runMin    = input.int(3, "from", minval = 2, maxval = 9, group = gS, inline = "b", tooltip = "Adds ×3 to the third buy (or sell) point in a row.")
-showStrokes = input.bool(true, "Swing lines", group = gS, inline = "c")
-showZones   = input.bool(true, "Zones", group = gS, inline = "c")
-showChan    = input.bool(true, "Trend channel", group = gS, inline = "d")
-showLevels  = input.bool(true, "Zone levels", group = gS, inline = "d", tooltip = "Orange dashed lines at the top and bottom of the last finished zone, extended to the right.")
-maStyle  = input.string("Video colours", "Moving averages", options = ["Video colours", "Slate", "Off"], group = gS)
-maType   = input.string("EMA", "MA type", options = ["EMA", "SMA"], group = gS)
-ma1L = input.int(20, "MA lengths", group = gS, inline = "ma")
-ma2L = input.int(60, "", group = gS, inline = "ma")
-ma3L = input.int(120, "", group = gS, inline = "ma")
-ma4L = input.int(250, "", group = gS, inline = "ma")
+wording   = input.string("Codes (b1, s1)", "Label text", options = ["Codes (b1, s1)", "Words (Buy 1, Sell 1)"], group = gS, display = display.none)
+lblSize   = input.string("Tiny", "Marker size", options = ["Tiny", "Small", "Normal"], group = gS, display = display.none)
+showPts   = input.bool(true, "Buy / sell points", group = gS, inline = "a", display = display.none)
+showWarn  = input.bool(true, "Early b? / s?", group = gS, inline = "a", display = display.none)
+keepWarn  = input.bool(false, "Keep old warnings", group = gS, inline = "a", tooltip = "Off: a b? / s? disappears once the swing confirms or breaks. On: old warnings stay on the chart like in the video.", display = display.none)
+showDivT  = input.bool(true, "Bull / Bear Div", group = gS, inline = "b", display = display.none)
+showRun   = input.bool(true, "Run count", group = gS, inline = "b", display = display.none)
+runMin    = input.int(3, "from", minval = 2, maxval = 9, group = gS, inline = "b", tooltip = "Adds ×3 to the third buy (or sell) point in a row.", display = display.none)
+showStrokes = input.bool(true, "Swing lines", group = gS, inline = "c", display = display.none)
+showZones   = input.bool(true, "Zones", group = gS, inline = "c", display = display.none)
+showChan    = input.bool(true, "Trend channel", group = gS, inline = "d", display = display.none)
+showLevels  = input.bool(true, "Zone levels", group = gS, inline = "d", tooltip = "Orange dashed lines at the top and bottom of the last finished zone, extended to the right.", display = display.none)
+maStyle  = input.string("Video colours", "Moving averages", options = ["Video colours", "Slate", "Off"], group = gS, display = display.none)
+maType   = input.string("EMA", "MA type", options = ["EMA", "SMA"], group = gS, display = display.none)
+ma1L = input.int(20, "MA lengths", group = gS, inline = "ma", display = display.none)
+ma2L = input.int(60, "", group = gS, inline = "ma", display = display.none)
+ma3L = input.int(120, "", group = gS, inline = "ma", display = display.none)
+ma4L = input.int(250, "", group = gS, inline = "ma", display = display.none)
 
 gT = "Look and panels"
-themeIn    = input.string("Auto", "Theme", options = ["Auto", "Dark", "Light"], group = gT)
-palIn      = input.string("Green / red", "Buy / sell colours", options = ["Green / red", "Blue / orange (colour-blind safe)"], group = gT)
-panelSize  = input.string("Small", "Panel text", options = ["Tiny", "Small", "Normal"], group = gT)
-showStatus = input.bool(true, "Status panel", group = gT, inline = "s")
-statusPos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "s")
-showKey    = input.bool(false, "Key", group = gT, inline = "k")
-keyPos     = input.string("Bottom left", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "k")
-showScore  = input.bool(false, "Scorecard", group = gT, inline = "c")
-scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "c")
+themeIn    = input.string("Auto", "Theme", options = ["Auto", "Dark", "Light"], group = gT, display = display.none)
+palIn      = input.string("Green / red", "Buy / sell colours", options = ["Green / red", "Blue / orange (colour-blind safe)"], group = gT, display = display.none)
+panelSize  = input.string("Small", "Panel text", options = ["Tiny", "Small", "Normal"], group = gT, display = display.none)
+showStatus = input.bool(true, "Status panel", group = gT, inline = "s", display = display.none)
+statusPos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "s", display = display.none)
+showKey    = input.bool(false, "Key", group = gT, inline = "k", display = display.none)
+keyPos     = input.string("Bottom left", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "k", display = display.none)
+showScore  = input.bool(false, "Scorecard", group = gT, inline = "c", display = display.none)
+scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "c", display = display.none)
 statN      = input.int(20, "Scorecard: bars after a point", minval = 1, maxval = 250, group = gT,
-     tooltip = "Return from the open of the bar after the point confirms to the close this many bars later, next to the same for any bar.")
+     tooltip = "Return from the open of the bar after the point confirms to the close this many bars later, next to the same for any bar.", display = display.none)
 
 // ───────────────────────── theme ─────────────────────────
 bgLum  = (0.2126 * color.r(chart.bg_color) + 0.7152 * color.g(chart.bg_color) + 0.0722 * color.b(chart.bg_color)) / 255
@@ -317,8 +317,8 @@ f_proc(int d, float p, int b, float cp, float cn, float ml) =>
                 st.chB := line.new(l1.bar, l1.price + off, l2.bar, l2.price + off, extend = extend.right, color = cChan, width = 1)
             else
                 // no clear direction: plain lines through the last two highs and the last two lows
-                st.chA := line.new(h1.bar, h1.price, h2.bar, h2.price, extend = extend.right, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
-                st.chB := line.new(l1.bar, l1.price, l2.bar, l2.price, extend = extend.right, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
+                st.chA := line.new(h1.bar, h1.price, h2.bar, h2.price, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
+                st.chB := line.new(l1.bar, l1.price, l2.bar, l2.price, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
     [b1, b2, b3, s1, s2, s3, ratio, dvB, dvS]
 
 // ───────────────────────── confirmed swings ─────────────────────────
@@ -397,9 +397,9 @@ if showPts and isBuy
 if showPts and isSell
     label.new(pb, pivHigh, f_text(" ", false, false, false, sS1, sS2, sS3) + (runSide == -1 ? runTxt : ""), style = label.style_label_down, color = color.new(cSell, sS1 ? 0 : 15), textcolor = cOnLbl, size = lSize, tooltip = sellTip)
 if showDivT and dvBull
-    label.new(pb, pivLow, "Bull Div", style = label.style_label_down, color = color.new(cDiv, 10), textcolor = cOnLbl, size = size.tiny, tooltip = "Lower low than the last swing low, but a higher MACD line. Tested: not reliable on its own.")
+    label.new(pb, pivLow, (showPts and isBuy ? "\n\n\n" : "") + "Bull Div", style = label.style_label_up, color = cNone, textcolor = cDiv, size = size.tiny, tooltip = "Lower low than the last swing low, but a higher MACD line. Tested: not reliable on its own.")
 if showDivT and dvBear
-    label.new(pb, pivHigh, "Bear Div", style = label.style_label_up, color = color.new(cDiv, 10), textcolor = cOnLbl, size = size.tiny, tooltip = "Higher high than the last swing high, but a lower MACD line. Tested: not reliable on its own.")
+    label.new(pb, pivHigh, "Bear Div" + (showPts and isSell ? "\n\n\n" : ""), style = label.style_label_down, color = cNone, textcolor = cDiv, size = size.tiny, tooltip = "Higher high than the last swing high, but a lower MACD line. Tested: not reliable on its own.")
 
 var string lastSig    = "none yet"
 var int    lastSigBar = na
