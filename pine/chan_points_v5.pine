@@ -1,0 +1,612 @@
+//@version=6
+// Chan Points v5: first / second / third buy and sell points (b1 b2 b3, s1 s2 s3) on any stock, ETF or crypto, any timeframe.
+// Built to look and work like the XTrader "禅动买卖点" charts: confirmed points after 5 bars, grey b? / s? warnings after 3,
+// Bull / Bear Div tags, yellow zones, swing strokes, a trend channel and four moving averages. Default look: small markers.
+//
+// What the points mean (a "swing" is a high or low with `Pivot bars on the left` bars on its left and `Confirm after` on its right)
+//   b1  first buy point : a lower swing low, but the drop into it had less MACD force than the drop before (selling is fading)
+//   b2  second buy point: the next swing low after a b1 holds above the b1 low
+//   b3  third buy point : price left a zone upward and the pullback low stayed above the zone top
+//   s1 / s2 / s3        : the same, upside down
+//   b? / s?             : early warning, `Early warning after` bars after the turn, when the forming swing would make a b1/b2 (s1/s2)
+//   Bull Div / Bear Div : classic MACD-line divergence at a swing (lower low with a higher MACD line than at the last swing low)
+//   ×3                  : the third (or later) buy point in a row with no sell point in between (mirror for sells)
+//
+// Tests (daily bars, entry at the next open, 20 days held, versus an average day for that stock):
+//   45 stocks 2000-2026: b1 +1.1 pts; b2 -0.8; b3 -0.1; sell points never came before drops.
+//   579 fresh S&P 500 / Nasdaq 100 stocks and ETFs 2000-2026: b1 +0.5, not reliable; 1981-1999: about 0.
+//   Runs: a 3rd buy point in a row did WORSE than average (-0.7 pts 2000-26, -2.0 in 1981-99); sell runs did not lead drops.
+//   Bull Div at a swing low +1.2 (2000-26) but -1.4 (1981-99). Bear Div about 0.
+//   So none of these is a buy or sell rule on its own. Use them to read the chart: where the swings are, where a low must hold,
+//   and when a zone breaks. The optional scorecard shows what followed each label on the chart you are on.
+indicator("Chan Points v5", shorttitle = "Chan5", overlay = true,
+     max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 2000)
+
+// ───────────────────────── inputs ─────────────────────────
+gP = "Swings"
+leftLen  = input.int(5, "Pivot bars on the left", minval = 2, maxval = 50, group = gP)
+confirmN = input.int(5, "Confirm after (bars)", minval = 2, maxval = 50, group = gP, tooltip = "A swing is confirmed, and its point printed, this many bars after the turn.")
+warnN    = input.int(3, "Early warning after (bars)", minval = 1, maxval = 49, group = gP)
+fastL    = input.int(12, "MACD fast", group = gP, inline = "macd")
+slowL    = input.int(26, "slow", group = gP, inline = "macd")
+sigL     = input.int(9, "signal", group = gP, inline = "macd")
+
+gS = "What to show"
+wording   = input.string("Codes (b1, s1)", "Label text", options = ["Codes (b1, s1)", "Words (Buy 1, Sell 1)"], group = gS)
+lblSize   = input.string("Small", "Marker size", options = ["Tiny", "Small", "Normal"], group = gS)
+showPts   = input.bool(true, "Buy / sell points", group = gS, inline = "a")
+showWarn  = input.bool(true, "Early b? / s?", group = gS, inline = "a")
+keepWarn  = input.bool(false, "Keep old warnings", group = gS, inline = "a", tooltip = "Off: a b? / s? disappears once the swing confirms or breaks. On: old warnings stay on the chart like in the video.")
+showDivT  = input.bool(true, "Bull / Bear Div", group = gS, inline = "b")
+showRun   = input.bool(true, "Run count", group = gS, inline = "b")
+runMin    = input.int(3, "from", minval = 2, maxval = 9, group = gS, inline = "b", tooltip = "Adds ×3 to the third buy (or sell) point in a row.")
+showStrokes = input.bool(true, "Swing lines", group = gS, inline = "c")
+showZones   = input.bool(true, "Zones", group = gS, inline = "c")
+showChan    = input.bool(true, "Trend channel", group = gS, inline = "d")
+showLevels  = input.bool(true, "Zone levels", group = gS, inline = "d", tooltip = "Orange dashed lines at the top and bottom of the last finished zone, extended to the right.")
+maStyle  = input.string("Video colours", "Moving averages", options = ["Video colours", "Slate", "Off"], group = gS)
+maType   = input.string("EMA", "MA type", options = ["EMA", "SMA"], group = gS)
+ma1L = input.int(20, "MA lengths", group = gS, inline = "ma")
+ma2L = input.int(60, "", group = gS, inline = "ma")
+ma3L = input.int(120, "", group = gS, inline = "ma")
+ma4L = input.int(250, "", group = gS, inline = "ma")
+
+gT = "Look and panels"
+themeIn    = input.string("Auto", "Theme", options = ["Auto", "Dark", "Light"], group = gT)
+palIn      = input.string("Green / red", "Buy / sell colours", options = ["Green / red", "Blue / orange (colour-blind safe)"], group = gT)
+panelSize  = input.string("Small", "Panel text", options = ["Tiny", "Small", "Normal"], group = gT)
+showStatus = input.bool(true, "Status panel", group = gT, inline = "s")
+statusPos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "s")
+showKey    = input.bool(false, "Key", group = gT, inline = "k")
+keyPos     = input.string("Bottom left", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "k")
+showScore  = input.bool(false, "Scorecard", group = gT, inline = "c")
+scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "c")
+statN      = input.int(20, "Scorecard: bars after a point", minval = 1, maxval = 250, group = gT,
+     tooltip = "Return from the open of the bar after the point confirms to the close this many bars later, next to the same for any bar.")
+
+// ───────────────────────── theme ─────────────────────────
+bgLum  = (0.2126 * color.r(chart.bg_color) + 0.7152 * color.g(chart.bg_color) + 0.0722 * color.b(chart.bg_color)) / 255
+isDark = themeIn == "Auto" ? bgLum < 0.5 : themeIn == "Dark"
+grn    = palIn == "Green / red"
+cBuy   = grn ? (isDark ? #1fc777 : #12956a) : (isDark ? #3987e5 : #2a78d6)
+cSell  = grn ? (isDark ? #f05454 : #d84545) : (isDark ? #e0672f : #d95926)
+cDiv   = isDark ? #ff9f1a : #e07b00
+cWarn  = isDark ? #5d6170 : #8a8f9c
+cZone  = isDark ? #d1a000 : #c98500
+cChan  = isDark ? color.new(#26a69a, 25) : color.new(#16897e, 25)
+cLevel = color.new(cDiv, 45)
+cInk   = isDark ? #e8eaed : #1f2328
+cMuted = isDark ? #98a2b3 : #6b7280
+cPanel = isDark ? color.new(#0f1420, 12) : color.new(#ffffff, 8)
+cRule  = isDark ? color.new(#98a2b3, 82) : color.new(#6b7280, 82)
+cOnLbl = #0b0d10
+cNone  = color.new(#808080, 100)
+
+codes  = wording == "Codes (b1, s1)"
+nB1    = codes ? "b1" : "Buy 1"
+nB2    = codes ? "b2" : "Buy 2"
+nB3    = codes ? "b3" : "Buy 3"
+nS1    = codes ? "s1" : "Sell 1"
+nS2    = codes ? "s2" : "Sell 2"
+nS3    = codes ? "s3" : "Sell 3"
+nWB    = codes ? "b?" : "Buy?"
+nWS    = codes ? "s?" : "Sell?"
+
+f_size(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : size.normal
+f_pos(string s) => s == "Top right" ? position.top_right : s == "Top left" ? position.top_left : s == "Bottom left" ? position.bottom_left : position.bottom_right
+lSize  = f_size(lblSize)
+pSize  = f_size(panelSize)
+
+// ───────────────────────── moving averages ─────────────────────────
+f_ma(float src, int len) =>
+    float e = ta.ema(src, len)
+    float s = ta.sma(src, len)
+    maType == "EMA" ? e : s
+maOn  = maStyle != "Off"
+vid   = maStyle == "Video colours"
+cMa1 = vid ? color.new(#8bc34a, 15) : (isDark ? color.new(#c9d1e0, 10) : color.new(#3b4658, 10))
+cMa2 = vid ? color.new(#2962ff, 15) : (isDark ? color.new(#9aa6bd, 20) : color.new(#66728a, 20))
+cMa3 = vid ? color.new(#ab47bc, 15) : (isDark ? color.new(#6f7c96, 25) : color.new(#8e99ae, 25))
+cMa4 = vid ? color.new(#9e9e9e, 20) : (isDark ? color.new(#55617a, 25) : color.new(#b5bdcc, 25))
+ma1 = f_ma(close, ma1L)
+ma2 = f_ma(close, ma2L)
+ma3 = f_ma(close, ma3L)
+ma4 = f_ma(close, ma4L)
+plot(maOn ? ma1 : na, "MA 1", cMa1, 1)
+plot(maOn ? ma2 : na, "MA 2", cMa2, 1)
+plot(maOn ? ma3 : na, "MA 3", cMa3, 1)
+plot(maOn ? ma4 : na, "MA 4", cMa4, 1)
+
+// ───────────────────────── momentum ─────────────────────────
+[macdL, sigLine, hist] = ta.macd(close, fastL, slowL, sigL)
+cumPos = ta.cum(math.max(nz(hist), 0))
+cumNeg = ta.cum(math.min(nz(hist), 0))
+
+// ───────────────────────── types and state ─────────────────────────
+type Pivot
+    int   bar
+    float price
+    int   dir          // 1 = swing high, -1 = swing low
+    float cp           // cumulative positive MACD histogram at the pivot
+    float cn           // cumulative negative MACD histogram at the pivot
+    float ml           // MACD line at the pivot
+    line  stroke       // swing line that ends at this pivot
+
+type Zone
+    float zg
+    float zd
+    int   left
+    int   right
+    int   strokes = 3
+    bool  active = false
+    box   bx
+
+type St
+    bool  waitB2  = false
+    float b1Price = na
+    bool  waitS2  = false
+    float s1Price = na
+    int   zoneEnd = -1
+    line  chA
+    line  chB
+    line  lvHi
+    line  lvLo
+
+var array<Pivot> piv = array.new<Pivot>()
+var Zone zone = Zone.new()
+var St st = St.new()
+
+f_add(string t, bool c, string s, string sepr) => c ? (t == "" ? s : t + sepr + s) : t
+f_text(string sepr, bool a1, bool a2, bool a3, bool z1, bool z2, bool z3) =>
+    string t = ""
+    t := f_add(t, a1, nB1, sepr)
+    t := f_add(t, a2, nB2, sepr)
+    t := f_add(t, a3, nB3, sepr)
+    t := f_add(t, z1, nS1, sepr)
+    t := f_add(t, z2, nS2, sepr)
+    t := f_add(t, z3, nS3, sepr)
+    t
+
+// One confirmed swing: update swing lines, zones, channel and buy / sell points.
+// Returns the six point flags, the force ratio and the two divergence flags.
+f_proc(int d, float p, int b, float cp, float cn, float ml) =>
+    bool b1 = false
+    bool b2 = false
+    bool b3 = false
+    bool s1 = false
+    bool s2 = false
+    bool s3 = false
+    bool dvB = false
+    bool dvS = false
+    float ratio = na
+    int n = piv.size()
+    bool sameDir = false
+    if n > 0
+        sameDir := piv.last().dir == d
+    if sameDir
+        // same direction twice: keep the more extreme swing
+        Pivot last = piv.last()
+        if (d == 1 and p > last.price) or (d == -1 and p < last.price)
+            last.price := p
+            last.bar   := b
+            last.cp    := cp
+            last.cn    := cn
+            last.ml    := ml
+            if not na(last.stroke)
+                last.stroke.set_xy2(b, p)
+    if not sameDir
+        line stk = na
+        if n > 0 and showStrokes
+            Pivot prv = piv.last()
+            stk := line.new(prv.bar, prv.price, b, p, color = color.new(cMuted, 45), width = 1)
+        Pivot newP = Pivot.new(b, p, d, cp, cn, ml, stk)
+        // ----- b1 / b2 / s1 / s2 and divergence -----
+        if n >= 3
+            Pivot opp   = piv.get(n - 1)   // opposite swing just before
+            Pivot same  = piv.get(n - 2)   // previous swing of the same kind
+            Pivot opp2  = piv.get(n - 3)   // swing before that
+            if d == -1
+                float forceNow  = opp.cn - cn          // >= 0, selling force of this down-stroke
+                float forcePrev = opp2.cn - same.cn    // selling force of the previous down-stroke
+                if p < same.price and ml > same.ml
+                    dvB := true
+                    if showDivT
+                        line.new(same.bar, same.price, b, p, color = color.new(cDiv, 20), style = line.style_dotted, width = 1)
+                if p < same.price and forceNow < forcePrev
+                    ratio := forcePrev > 0 ? forceNow / forcePrev : na
+                    st.b1Price := p
+                    st.waitB2  := true
+                    b1 := true
+                else if st.waitB2 and p > st.b1Price
+                    st.waitB2 := false
+                    b2 := true
+                else if p < st.b1Price
+                    st.waitB2 := false
+            if d == 1
+                float forceNow  = cp - opp.cp
+                float forcePrev = same.cp - opp2.cp
+                if p > same.price and ml < same.ml
+                    dvS := true
+                    if showDivT
+                        line.new(same.bar, same.price, b, p, color = color.new(cDiv, 20), style = line.style_dotted, width = 1)
+                if p > same.price and forceNow < forcePrev
+                    ratio := forcePrev > 0 ? forceNow / forcePrev : na
+                    st.s1Price := p
+                    st.waitS2  := true
+                    s1 := true
+                else if st.waitS2 and p < st.s1Price
+                    st.waitS2 := false
+                    s2 := true
+                else if p > st.s1Price
+                    st.waitS2 := false
+        // ----- zones and b3 / s3 -----
+        if n >= 1
+            Pivot opp = piv.last()
+            float hi = math.max(opp.price, p)
+            float lo = math.min(opp.price, p)
+            if zone.active
+                bool touches = hi >= zone.zd and lo <= zone.zg
+                if touches
+                    zone.strokes := zone.strokes + 1
+                    zone.right := b
+                if not touches
+                    if d == -1 and p > zone.zg
+                        b3 := true
+                    if d == 1 and p < zone.zd
+                        s3 := true
+                    if not na(zone.bx)
+                        zone.bx.set_right(zone.right)
+                        zone.bx.set_bgcolor(color.new(cZone, 90))
+                        zone.bx.set_border_color(color.new(cZone, 70))
+                        zone.bx.set_text("")
+                    if showLevels
+                        if not na(st.lvHi)
+                            st.lvHi.delete()
+                        if not na(st.lvLo)
+                            st.lvLo.delete()
+                        st.lvHi := line.new(zone.left, zone.zg, zone.right, zone.zg, extend = extend.right, color = cLevel, style = line.style_dashed, width = 1)
+                        st.lvLo := line.new(zone.left, zone.zd, zone.right, zone.zd, extend = extend.right, color = cLevel, style = line.style_dashed, width = 1)
+                    zone.active := false
+                    st.zoneEnd  := opp.bar
+        piv.push(newP)
+        int m = piv.size()
+        if not zone.active and m >= 4
+            Pivot a0 = piv.get(m - 4)
+            Pivot a1 = piv.get(m - 3)
+            Pivot a2 = piv.get(m - 2)
+            Pivot a3 = piv.get(m - 1)
+            if a0.bar >= st.zoneEnd
+                float zg = math.min(math.max(a0.price, a1.price), math.max(a1.price, a2.price), math.max(a2.price, a3.price))
+                float zd = math.max(math.min(a0.price, a1.price), math.min(a1.price, a2.price), math.min(a2.price, a3.price))
+                if zg > zd
+                    zone.zg := zg
+                    zone.zd := zd
+                    zone.left := a0.bar
+                    zone.right := a3.bar
+                    zone.strokes := 3
+                    zone.active := true
+                    zone.bx := na
+                    if showZones
+                        zone.bx := box.new(a0.bar, zg, a3.bar, zd, border_color = color.new(cZone, 50), border_width = 1, bgcolor = color.new(cZone, 82))
+        if piv.size() > 300
+            piv.shift()
+        // ----- trend channel from the last two highs and lows -----
+        if showChan and piv.size() >= 4
+            int k = piv.size()
+            Pivot h1 = d == 1 ? piv.get(k - 3) : piv.get(k - 4)
+            Pivot h2 = d == 1 ? piv.get(k - 1) : piv.get(k - 2)
+            Pivot l1 = d == -1 ? piv.get(k - 3) : piv.get(k - 4)
+            Pivot l2 = d == -1 ? piv.get(k - 1) : piv.get(k - 2)
+            if not na(st.chA)
+                st.chA.delete()
+            if not na(st.chB)
+                st.chB.delete()
+            float slH = (h2.price - h1.price) / math.max(1, h2.bar - h1.bar)
+            float slL = (l2.price - l1.price) / math.max(1, l2.bar - l1.bar)
+            bool falling = h2.price < h1.price and l2.price < l1.price
+            bool rising  = h2.price > h1.price and l2.price > l1.price
+            if falling
+                // upper rail through the two highs, lower rail parallel through the lower of the two lows
+                float off = math.min(l1.price - (h1.price + slH * (l1.bar - h1.bar)), l2.price - (h1.price + slH * (l2.bar - h1.bar)))
+                st.chA := line.new(h1.bar, h1.price, h2.bar, h2.price, extend = extend.right, color = cChan, width = 1)
+                st.chB := line.new(h1.bar, h1.price + off, h2.bar, h2.price + off, extend = extend.right, color = cChan, width = 1)
+            else if rising
+                // lower rail through the two lows, upper rail parallel through the higher of the two highs
+                float off = math.max(h1.price - (l1.price + slL * (h1.bar - l1.bar)), h2.price - (l1.price + slL * (h2.bar - l1.bar)))
+                st.chA := line.new(l1.bar, l1.price, l2.bar, l2.price, extend = extend.right, color = cChan, width = 1)
+                st.chB := line.new(l1.bar, l1.price + off, l2.bar, l2.price + off, extend = extend.right, color = cChan, width = 1)
+            else
+                // no clear direction: plain lines through the last two highs and the last two lows
+                st.chA := line.new(h1.bar, h1.price, h2.bar, h2.price, extend = extend.right, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
+                st.chB := line.new(l1.bar, l1.price, l2.bar, l2.price, extend = extend.right, color = color.new(cMuted, 45), style = line.style_dashed, width = 1)
+    [b1, b2, b3, s1, s2, s3, ratio, dvB, dvS]
+
+// ───────────────────────── confirmed swings ─────────────────────────
+ph = ta.pivothigh(high, leftLen, confirmN)
+pl = ta.pivotlow(low, leftLen, confirmN)
+pb = bar_index - confirmN
+cpN = cumPos[confirmN]
+cnN = cumNeg[confirmN]
+mlN = nz(macdL[confirmN])
+bool sB1 = false
+bool sB2 = false
+bool sB3 = false
+bool sS1 = false
+bool sS2 = false
+bool sS3 = false
+bool dvBull = false
+bool dvBear = false
+float ratB = na
+float ratS = na
+int lastDir = 0
+if piv.size() > 0
+    lastDir := piv.last().dir
+lowFirst = not na(ph) and not na(pl) and lastDir == 1
+if lowFirst
+    [x1, x2, x3, x4, x5, x6, x7, x8, x9] = f_proc(-1, pl, pb, cpN, cnN, mlN)
+    sB1 := x1
+    sB2 := x2
+    sB3 := x3
+    ratB := x7
+    dvBull := x8
+if not na(ph)
+    [y1, y2, y3, y4, y5, y6, y7, y8, y9] = f_proc(1, ph, pb, cpN, cnN, mlN)
+    sS1 := y4
+    sS2 := y5
+    sS3 := y6
+    ratS := y7
+    dvBear := y9
+if not na(pl) and not lowFirst
+    [z1, z2, z3, z4, z5, z6, z7, z8, z9] = f_proc(-1, pl, pb, cpN, cnN, mlN)
+    sB1 := z1
+    sB2 := z2
+    sB3 := z3
+    ratB := z7
+    dvBull := z8
+
+// keep the live zone stretched to the current bar
+if zone.active and not na(zone.bx)
+    zone.bx.set_right(bar_index)
+
+isBuy  = sB1 or sB2 or sB3
+isSell = sS1 or sS2 or sS3
+
+// ───────────────────────── runs: points in a row on the same side ─────────────────────────
+var int runSide = 0
+var int runN    = 0
+if isBuy and not isSell
+    runN    := runSide == 1 ? runN + 1 : 1
+    runSide := 1
+if isSell and not isBuy
+    runN    := runSide == -1 ? runN + 1 : 1
+    runSide := -1
+runTxt  = showRun and runN >= runMin ? " ×" + str.tostring(runN) : ""
+buyRun  = isBuy and not isSell and runN >= runMin
+sellRun = isSell and not isBuy and runN >= runMin
+f_ord(int k) => k == 1 ? "1st" : k == 2 ? "2nd" : k == 3 ? "3rd" : str.tostring(k) + "th"
+
+// ───────────────────────── labels ─────────────────────────
+pivLow  = low[confirmN]
+pivHigh = high[confirmN]
+buyWhy  = (sB1 ? nB1 + " first buy point: a new low, but the drop had less MACD force than the last drop" + (na(ratB) ? "" : " (" + str.tostring(ratB * 100, "#") + "% of it)") + ".\n" : "") + (sB2 ? nB2 + " second buy point: the pullback stayed above the last b1 low.\n" : "") + (sB3 ? nB3 + " third buy point: price left the zone upward and the pullback stayed above it.\n" : "")
+sellWhy = (sS1 ? nS1 + " first sell point: a new high, but the rally had less MACD force than the last rally" + (na(ratS) ? "" : " (" + str.tostring(ratS * 100, "#") + "% of it)") + ".\n" : "") + (sS2 ? nS2 + " second sell point: the bounce stayed below the last s1 high.\n" : "") + (sS3 ? nS3 + " third sell point: price left the zone downward and the bounce stayed below it.\n" : "")
+buyTip  = buyWhy + "Low " + str.tostring(pivLow, format.mintick) + " · confirmed " + str.tostring(confirmN) + " bars later at " + str.tostring(close, format.mintick) + "\n" + f_ord(runN) + " buy point in a row" + (dvBull ? " · Bull Div" : "") + "\nTested: not a reliable edge on its own."
+sellTip = sellWhy + "High " + str.tostring(pivHigh, format.mintick) + " · confirmed " + str.tostring(confirmN) + " bars later at " + str.tostring(close, format.mintick) + "\n" + f_ord(runN) + " sell point in a row" + (dvBear ? " · Bear Div" : "") + "\nTested: sell points did not come before drops on average."
+if showPts and isBuy
+    label.new(pb, pivLow, f_text(" ", sB1, sB2, sB3, false, false, false) + (runSide == 1 ? runTxt : ""), style = label.style_label_up, color = color.new(cBuy, sB1 ? 0 : 15), textcolor = cOnLbl, size = lSize, tooltip = buyTip)
+if showPts and isSell
+    label.new(pb, pivHigh, f_text(" ", false, false, false, sS1, sS2, sS3) + (runSide == -1 ? runTxt : ""), style = label.style_label_down, color = color.new(cSell, sS1 ? 0 : 15), textcolor = cOnLbl, size = lSize, tooltip = sellTip)
+if showDivT and dvBull
+    label.new(pb, pivLow, "Bull Div", style = label.style_label_down, color = color.new(cDiv, 10), textcolor = cOnLbl, size = size.tiny, tooltip = "Lower low than the last swing low, but a higher MACD line. Tested: not reliable on its own.")
+if showDivT and dvBear
+    label.new(pb, pivHigh, "Bear Div", style = label.style_label_up, color = color.new(cDiv, 10), textcolor = cOnLbl, size = size.tiny, tooltip = "Higher high than the last swing high, but a lower MACD line. Tested: not reliable on its own.")
+
+var string lastSig    = "none yet"
+var int    lastSigBar = na
+var float  lastSigPx  = na
+if isBuy
+    lastSig    := f_text(" + ", sB1, sB2, sB3, false, false, false)
+    lastSigBar := bar_index
+    lastSigPx  := pivLow
+if isSell
+    lastSig    := f_text(" + ", false, false, false, sS1, sS2, sS3)
+    lastSigBar := bar_index
+    lastSigPx  := pivHigh
+
+// ───────────────────────── early warnings b? / s? ─────────────────────────
+// Shown `Early warning after` bars after a turn, only when the forming swing would make a b1 / b2 (s1 / s2) if it holds.
+var label wL  = na
+var float wLp = na
+var int   wLb = na
+var string wLk = ""
+var label wH  = na
+var float wHp = na
+var int   wHb = na
+var string wHk = ""
+wpl = ta.pivotlow(low, leftLen, warnN)
+wph = ta.pivothigh(high, leftLen, warnN)
+cnW = cumNeg[warnN]
+cpW = cumPos[warnN]
+bool sWarnB = false
+bool sWarnS = false
+if showWarn and not na(wpl) and piv.size() >= 3
+    if piv.last().dir == 1
+        Pivot o  = piv.get(piv.size() - 1)
+        Pivot s0 = piv.get(piv.size() - 2)
+        Pivot o2 = piv.get(piv.size() - 3)
+        bool c1 = wpl < s0.price and (o.cn - cnW) < (o2.cn - s0.cn)
+        bool c2 = st.waitB2 and wpl > st.b1Price
+        if c1 or c2
+            if not na(wL) and not keepWarn
+                wL.delete()
+            wLp := wpl
+            wLb := bar_index - warnN
+            wLk := c1 ? nB1 : nB2
+            sWarnB := true
+            wL := label.new(wLb, wpl, nWB, style = label.style_label_up, color = cWarn, textcolor = #ffffff, size = size.tiny, tooltip = "Early warning: a possible " + wLk + " is forming at " + str.tostring(wpl, format.mintick) + ".\nIt confirms if this low still stands " + str.tostring(confirmN) + " bars after it.")
+if showWarn and not na(wph) and piv.size() >= 3
+    if piv.last().dir == -1
+        Pivot o  = piv.get(piv.size() - 1)
+        Pivot s0 = piv.get(piv.size() - 2)
+        Pivot o2 = piv.get(piv.size() - 3)
+        bool c1 = wph > s0.price and (cpW - o.cp) < (s0.cp - o2.cp)
+        bool c2 = st.waitS2 and wph < st.s1Price
+        if c1 or c2
+            if not na(wH) and not keepWarn
+                wH.delete()
+            wHp := wph
+            wHb := bar_index - warnN
+            wHk := c1 ? nS1 : nS2
+            sWarnS := true
+            wH := label.new(wHb, wph, nWS, style = label.style_label_down, color = cWarn, textcolor = #ffffff, size = size.tiny, tooltip = "Early warning: a possible " + wHk + " is forming at " + str.tostring(wph, format.mintick) + ".\nIt confirms if this high still stands " + str.tostring(confirmN) + " bars after it.")
+// a warning ends when its swing confirms (the real point takes over) or breaks
+bool wLlive = not na(wLb) and bar_index - wLb < confirmN and low >= wLp
+bool wHlive = not na(wHb) and bar_index - wHb < confirmN and high <= wHp
+if not na(wLb) and not wLlive
+    if not keepWarn and not na(wL)
+        wL.delete()
+    wLb := na
+if not na(wHb) and not wHlive
+    if not keepWarn and not na(wH)
+        wH.delete()
+    wHb := na
+
+// ───────────────────────── scorecard: what followed each point on this chart ─────────────────────────
+// rows 0-5 b1 b2 b3 s1 s2 s3, 6 buy run, 7 sell run
+var array<int>   pBar = array.new<int>()
+var array<float> pPx  = array.new<float>()
+var array<int>   pTyp = array.new<int>()
+var array<float> sSum = array.new<float>(8, 0.0)
+var array<int>   sCnt = array.new<int>(8, 0)
+var array<int>   sUp  = array.new<int>(8, 0)
+if pBar.size() > 0
+    for k = pBar.size() - 1 to 0
+        if na(pPx.get(k)) and bar_index > pBar.get(k)
+            pPx.set(k, open)
+        if bar_index - pBar.get(k) >= statN and not na(pPx.get(k))
+            float r = close / pPx.get(k) - 1
+            int ty = pTyp.get(k)
+            sSum.set(ty, sSum.get(ty) + r)
+            sCnt.set(ty, sCnt.get(ty) + 1)
+            sUp.set(ty, sUp.get(ty) + (r > 0 ? 1 : 0))
+            pBar.remove(k)
+            pPx.remove(k)
+            pTyp.remove(k)
+f_track(bool cond, int ty) =>
+    if cond
+        pBar.push(bar_index)
+        pPx.push(na)
+        pTyp.push(ty)
+f_track(sB1, 0)
+f_track(sB2, 1)
+f_track(sB3, 2)
+f_track(sS1, 3)
+f_track(sS2, 4)
+f_track(sS3, 5)
+f_track(buyRun, 6)
+f_track(sellRun, 7)
+anyRet = close / open[statN - 1] - 1
+allSum = ta.cum(nz(anyRet))
+allCnt = ta.cum(na(anyRet) ? 0 : 1)
+allUp  = ta.cum(anyRet > 0 ? 1 : 0)
+
+var table sc = table.new(f_pos(scorePos), 5, 11, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+if showScore and barstate.islast
+    float allAvg = allCnt > 0 ? allSum / allCnt * 100 : na
+    table.cell(sc, 0, 0, "What followed each point · " + str.tostring(statN) + " bars later", text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(sc, 0, 0, 4, 0)
+    table.cell(sc, 0, 1, "Point", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sc, 1, 1, "Count", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 2, 1, "Avg %", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 3, 1, "vs any bar", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 4, 1, "Up %", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    array<string> names = array.from(nB1, nB2, nB3, nS1, nS2, nS3, "buy ×" + str.tostring(runMin) + "+", "sell ×" + str.tostring(runMin) + "+")
+    for k = 0 to 7
+        int c = sCnt.get(k)
+        float avg = c > 0 ? sSum.get(k) / c * 100 : na
+        float edge = avg - allAvg
+        bool buyRow = k <= 2 or k == 6
+        bool good = buyRow ? edge > 0 : edge < 0
+        color tint = na(edge) or c < 5 ? cNone : good ? color.new(cBuy, 78) : color.new(cSell, 78)
+        table.cell(sc, 0, k + 2, names.get(k), text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = color.new(buyRow ? cBuy : cSell, 82))
+        table.cell(sc, 1, k + 2, str.tostring(c), text_color = cInk, text_size = pSize, text_halign = text.align_right)
+        table.cell(sc, 2, k + 2, c > 0 ? str.tostring(avg, "0.00") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right)
+        table.cell(sc, 3, k + 2, c > 0 ? str.tostring(edge, "0.00") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right, bgcolor = tint, tooltip = buyRow ? "Above zero is good for a buy point" : "Below zero is good for a sell point")
+        table.cell(sc, 4, k + 2, c > 0 ? str.tostring(100.0 * sUp.get(k) / c, "0") : "–", text_color = cInk, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 0, 10, "Any bar", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sc, 1, 10, str.tostring(allCnt), text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 2, 10, str.tostring(allAvg, "0.00"), text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+    table.cell(sc, 3, 10, "", text_color = cMuted, text_size = pSize)
+    table.cell(sc, 4, 10, allCnt > 0 ? str.tostring(100.0 * allUp / allCnt, "0") : "–", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
+
+// ───────────────────────── status panel ─────────────────────────
+var table sp = table.new(f_pos(statusPos), 2, 6, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+if showStatus and barstate.islast
+    string sigTxt = lastSig
+    if not na(lastSigBar)
+        sigTxt := lastSig + " · " + str.tostring(bar_index - lastSigBar) + " bars ago · " + str.tostring(lastSigPx, format.mintick)
+    string runStr = runSide == 0 ? "no points yet" : f_ord(runN) + (runSide == 1 ? " buy" : " sell") + " point in a row"
+    color  runCol = runSide == 0 ? cNone : color.new(runSide == 1 ? cBuy : cSell, 82)
+    string watchTxt = "nothing forming"
+    color  watchCol = cNone
+    if not na(wLb)
+        watchTxt := nWB + " " + wLk + " forming · must hold " + str.tostring(wLp, format.mintick) + " · " + str.tostring(math.max(0, confirmN - (bar_index - wLb))) + " bars to confirm"
+        watchCol := color.new(cBuy, 82)
+    if not na(wHb)
+        watchTxt := (not na(wLb) ? watchTxt + "\n" : "") + nWS + " " + wHk + " forming · must hold under " + str.tostring(wHp, format.mintick) + " · " + str.tostring(math.max(0, confirmN - (bar_index - wHb))) + " bars to confirm"
+        watchCol := color.new(cSell, 82)
+    string zoneTxt = "none live"
+    if zone.active
+        string side = close > zone.zg ? "price above" : close < zone.zd ? "price below" : "price inside"
+        zoneTxt := str.tostring(zone.zd, format.mintick) + " – " + str.tostring(zone.zg, format.mintick) + " · " + side
+    bool aboveAll = close > ma2 and close > ma3
+    bool belowAll = close < ma2 and close < ma3
+    string trendTxt = (aboveAll ? "above" : belowAll ? "below" : "between") + " MA " + str.tostring(ma2L) + " and MA " + str.tostring(ma3L)
+    table.cell(sp, 0, 0, syminfo.ticker + " · " + timeframe.period + " · Chan points", text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(sp, 0, 0, 1, 0)
+    table.cell(sp, 0, 1, "Last point", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 1, sigTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 0, 2, "Run", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 2, runStr, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = runCol)
+    table.cell(sp, 0, 3, "Forming", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 3, watchTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = watchCol)
+    table.cell(sp, 0, 4, "Zone", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 4, zoneTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = zone.active ? color.new(cZone, 82) : cNone)
+    table.cell(sp, 0, 5, "Trend", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 1, 5, trendTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = aboveAll ? color.new(cBuy, 85) : belowAll ? color.new(cSell, 85) : cNone)
+
+// ───────────────────────── key ─────────────────────────
+var table kt = table.new(f_pos(keyPos), 2, 12, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+f_key(int r, string chip, color c, string txt) =>
+    table.cell(kt, 0, r, chip, text_color = cOnLbl, bgcolor = c, text_size = pSize, text_halign = text.align_center)
+    table.cell(kt, 1, r, txt, text_color = cInk, text_size = pSize, text_halign = text.align_left)
+if showKey and barstate.islast
+    table.cell(kt, 0, 0, "Key · points print " + str.tostring(confirmN) + " bars after the turn", text_color = cInk, text_size = pSize, text_halign = text.align_left)
+    table.merge_cells(kt, 0, 0, 1, 0)
+    f_key(1, nB1, cBuy, "1st buy: new low, weaker drop than the last one")
+    f_key(2, nB2, cBuy, "2nd buy: the next low held above the b1 low")
+    f_key(3, nB3, cBuy, "3rd buy: left a zone upward, pullback held above it")
+    f_key(4, nS1, cSell, "1st sell: new high, weaker rally than the last one")
+    f_key(5, nS2, cSell, "2nd sell: the next high stayed below the s1 high")
+    f_key(6, nS3, cSell, "3rd sell: left a zone downward, bounce stayed below it")
+    f_key(7, nWB + " " + nWS, cWarn, "Early warning after " + str.tostring(warnN) + " bars, not confirmed")
+    f_key(8, "Div", cDiv, "MACD line disagrees with the new low / high")
+    f_key(9, "×" + str.tostring(runMin), cMuted, "Points in a row on the same side")
+    f_key(10, "Zone", color.new(cZone, 30), "Swings overlapping (sideways)")
+    f_key(11, "Tests", cMuted, "No point had a reliable edge on 579 stocks")
+
+// ───────────────────────── alerts ─────────────────────────
+alertcondition(sB1, "b1 first buy point", "{{ticker}} {{interval}}: b1 first buy point confirmed")
+alertcondition(sB2, "b2 second buy point", "{{ticker}} {{interval}}: b2 second buy point confirmed")
+alertcondition(sB3, "b3 third buy point", "{{ticker}} {{interval}}: b3 third buy point confirmed")
+alertcondition(sS1, "s1 first sell point", "{{ticker}} {{interval}}: s1 first sell point confirmed")
+alertcondition(sS2, "s2 second sell point", "{{ticker}} {{interval}}: s2 second sell point confirmed")
+alertcondition(sS3, "s3 third sell point", "{{ticker}} {{interval}}: s3 third sell point confirmed")
+alertcondition(isBuy, "Any buy point", "{{ticker}} {{interval}}: buy point")
+alertcondition(isSell, "Any sell point", "{{ticker}} {{interval}}: sell point")
+alertcondition(buyRun, "Buy points in a row", "{{ticker}} {{interval}}: several buy points in a row")
+alertcondition(sellRun, "Sell points in a row", "{{ticker}} {{interval}}: several sell points in a row")
+alertcondition(sWarnB, "b? early buy warning", "{{ticker}} {{interval}}: a buy point may be forming (not confirmed)")
+alertcondition(sWarnS, "s? early sell warning", "{{ticker}} {{interval}}: a sell point may be forming (not confirmed)")
+alertcondition(dvBull, "Bull Div", "{{ticker}} {{interval}}: bullish MACD divergence at a swing low")
+alertcondition(dvBear, "Bear Div", "{{ticker}} {{interval}}: bearish MACD divergence at a swing high")
