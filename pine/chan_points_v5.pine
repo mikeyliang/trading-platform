@@ -17,7 +17,15 @@
 //   579 fresh S&P 500 / Nasdaq 100 stocks and ETFs 2000-2026: b1 +0.5, not reliable; 1981-1999: about 0.
 //   Runs: a 3rd buy point in a row did WORSE than average (-0.7 pts 2000-26, -2.0 in 1981-99); sell runs did not lead drops.
 //   Bull Div at a swing low +1.2 (2000-26) but -1.4 (1981-99). Bear Div about 0.
-//   So none of these is a buy or sell rule on its own. Use them to read the chart: where the swings are, where a low must hold,
+//
+// "dip" marker (daily charts of stocks and funds): the one part that held up as a trade rule
+//   Buy at the next open when: price and the S&P 500 are above their 200-day averages, this ticker's RSI(2) is under 10,
+//   the S&P's RSI(2) is under 25, and the VIX is above its 20-day average. Sell at the open after RSI(2) goes over 70, or after 10 days.
+//   Chosen on 2000-2013 data only, then run on 553 other names after costs (profit factor / win rate, 2014-2026):
+//   32 funds 1.73 / 71%, 521 stocks 1.46 / 69%; the same buys on delayed days 1.01 and 1.09.
+//   It is in the market about 1 day in 10, so it makes much less money than holding. Stocks tested are today's index members.
+//
+//   None of the b / s points is a buy or sell rule on its own. Use them to read the chart: where the swings are, where a low must hold,
 //   and when a zone breaks. The optional scorecard shows what followed each label on the chart you are on.
 indicator("Chan Points v5", shorttitle = "Chan5", overlay = true, behind_chart = false,
      max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 2000)
@@ -44,6 +52,7 @@ showStrokes = input.bool(true, "Swing lines", group = gS, inline = "c", display 
 showZones   = input.bool(true, "Zones", group = gS, inline = "c", display = display.none)
 showChan    = input.bool(true, "Trend channel", group = gS, inline = "d", display = display.none)
 showLevels  = input.bool(true, "Zone levels", group = gS, inline = "d", tooltip = "Orange dashed lines at the top and bottom of the last finished zone, extended to the right.", display = display.none)
+showDip  = input.bool(true, "Dip trades (daily stocks and funds)", group = gS, display = display.none, tooltip = "Blue dip = buy at the next open: a sharp 2-day drop here and in the S&P 500 while both are above their 200-day averages and the VIX is raised. The small % shows where it is sold. Tested on 553 other names; see the notes at the top of the script.")
 maStyle  = input.string("Video colours", "Moving averages", options = ["Video colours", "Slate", "Off"], group = gS, display = display.none)
 maType   = input.string("EMA", "MA type", options = ["EMA", "SMA"], group = gS, display = display.none)
 ma1L = input.int(20, "MA lengths", group = gS, inline = "ma", display = display.none)
@@ -71,6 +80,7 @@ grn    = palIn == "Green / red"
 cBuy   = grn ? (isDark ? #1fc777 : #12956a) : (isDark ? #3987e5 : #2a78d6)
 cSell  = grn ? (isDark ? #f05454 : #d84545) : (isDark ? #e0672f : #d95926)
 cDiv   = isDark ? #ff9f1a : #e07b00
+cDip   = isDark ? #4aa3ff : #1769d2
 cWarn  = isDark ? #5d6170 : #8a8f9c
 cZone  = isDark ? #d1a000 : #c98500
 cChan  = isDark ? color.new(#26a69a, 25) : color.new(#16897e, 25)
@@ -471,6 +481,47 @@ if not na(wHb) and not wHlive
         wH.delete()
     wHb := na
 
+// ───────────────────────── dip trades ─────────────────────────
+// The S&P and VIX days close a little after the stock's bar, so the same-day value is asked for explicitly. Orders are for the next open.
+dipOk = showDip and timeframe.isdaily and timeframe.multiplier == 1 and (syminfo.type == "stock" or syminfo.type == "fund" or syminfo.type == "dr" or syminfo.type == "index")
+[spC, spMa, spR] = request.security("SP:SPX", "D", [close, ta.sma(close, 200), ta.rsi(close, 2)], lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+[vxC, vxMa] = request.security("CBOE:VIX", "D", [close, ta.sma(close, 20)], lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+dR2  = ta.rsi(close, 2)
+dMa  = ta.sma(close, 200)
+bool dUp   = close > dMa and spC > spMa
+bool dFear = spR < 25 and vxC > vxMa
+bool dSig  = dipOk and dUp and dFear and dR2 < 10 and bar_index >= 250
+var bool  dIn    = false     // signal given, not yet told to sell
+var int   dBar   = na        // signal bar
+var float dPx    = na        // entry price, the open after the signal
+var float dOutPx = na        // entry price of the trade being sold at this open
+var int   dN     = 0
+var int   dW     = 0
+var float dGain  = 0.0
+var float dLoss  = 0.0
+bool dBuy  = false
+bool dSell = false
+if not na(dOutPx)
+    float dr = open / dOutPx * 0.999 - 1
+    dN += 1
+    dW += dr > 0 ? 1 : 0
+    dGain += math.max(dr, 0)
+    dLoss += math.max(-dr, 0)
+    label.new(bar_index, high, (dr > 0 ? "+" : "") + str.tostring(dr * 100, "0.0") + "%", style = label.style_label_down, color = cNone, textcolor = dr > 0 ? cDip : cSell, size = size.small, tooltip = "Dip trade sold at this open (" + str.tostring(open, format.mintick) + "), 0.1% costs taken off.")
+    dOutPx := na
+if dIn and bar_index == dBar + 1
+    dPx := open
+if dIn and bar_index > dBar and barstate.isconfirmed and (dR2 > 70 or bar_index - dBar >= 10)
+    dSell  := true
+    dIn    := false
+    dOutPx := dPx
+if not dIn and dSig and barstate.isconfirmed
+    dBuy := true
+    dIn  := true
+    dBar := bar_index
+    dPx  := na
+    label.new(bar_index, low, "dip", style = label.style_label_up, color = cDip, textcolor = #ffffff, size = size.small, tooltip = "Dip trade: buy at the next open.\nRSI(2) " + str.tostring(dR2, "0") + " here, " + str.tostring(spR, "0") + " on the S&P 500; both above their 200-day averages; VIX above its 20-day average.\nSell at the open after RSI(2) goes over 70, or after 10 days.")
+
 // ───────────────────────── scorecard: what followed each point on this chart ─────────────────────────
 // rows 0-5 b1 b2 b3 s1 s2 s3, 6 buy run, 7 sell run
 var array<int>   pBar = array.new<int>()
@@ -540,7 +591,7 @@ if showScore and barstate.islast
     table.cell(sc, 4, 10, allCnt > 0 ? str.tostring(100.0 * allUp / allCnt, "0") : "–", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
 
 // ───────────────────────── status panel ─────────────────────────
-var table sp = table.new(f_pos(statusPos), 2, 7, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+var table sp = table.new(f_pos(statusPos), 2, 9, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
 if showStatus and barstate.islast
     string sigTxt = lastSig
     if not na(lastSigBar)
@@ -574,12 +625,20 @@ if showStatus and barstate.islast
     table.cell(sp, 1, 4, zoneTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = zone.active ? color.new(cZone, 82) : cNone)
     table.cell(sp, 0, 5, "Trend", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
     table.cell(sp, 1, 5, trendTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = aboveAll ? color.new(cBuy, 85) : belowAll ? color.new(cSell, 85) : cNone)
+    if showDip
+        string dTxt = "daily chart of a stock or fund only"
+        if dipOk
+            dTxt := dBuy ? "BUY at the next open" : dSell ? "SELL at the next open" : dIn ? "in, day " + str.tostring(bar_index - dBar) + " of 10" + (na(dPx) ? "" : " · " + str.tostring((close / dPx - 1) * 100, "+0.0;-0.0") + "%") + " · sell when RSI(2) > 70" : not dUp ? "off: " + (close > dMa ? "S&P" : "price") + " under its 200-day" : "waiting for a dip"
+        table.cell(sp, 0, 6, "Dip trade", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+        table.cell(sp, 1, 6, dTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = dipOk and (dIn or dBuy) ? color.new(cDip, 80) : cNone)
+        table.cell(sp, 0, 7, "Dip record", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+        table.cell(sp, 1, 7, dN > 0 ? "win " + str.tostring(100.0 * dW / dN, "0") + "% · profit factor " + (dLoss > 0 ? str.tostring(dGain / dLoss, "0.00") : "–") + " · " + str.tostring(dN) + " trades" : "–", text_color = cInk, text_size = pSize, text_halign = text.align_left, tooltip = "All dip trades on this chart's history, after 0.1% costs per trade. Under about 30 trades this is mostly luck.")
     // last row: the note sits in the right column so the TradingView logo (bottom left) covers nothing
-    table.cell(sp, 0, 6, "", text_size = pSize)
-    table.cell(sp, 1, 6, "points print " + str.tostring(confirmN) + " bars after the turn", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
+    table.cell(sp, 0, 8, "", text_size = pSize)
+    table.cell(sp, 1, 8, "points print " + str.tostring(confirmN) + " bars after the turn", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
 
 // ───────────────────────── key ─────────────────────────
-var table kt = table.new(f_pos(keyPos), 2, 12, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+var table kt = table.new(f_pos(keyPos), 2, 13, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
 f_key(int r, string chip, color c, string txt) =>
     table.cell(kt, 0, r, chip, text_color = cOnLbl, bgcolor = c, text_size = pSize, text_halign = text.align_center)
     table.cell(kt, 1, r, txt, text_color = cInk, text_size = pSize, text_halign = text.align_left)
@@ -596,7 +655,8 @@ if showKey and barstate.islast
     f_key(8, "Div", cDiv, "MACD line disagrees with the new low / high")
     f_key(9, "×" + str.tostring(runMin), cMuted, "Points in a row on the same side")
     f_key(10, "Zone", color.new(cZone, 30), "Swings overlapping (sideways)")
-    f_key(11, "Tests", cMuted, "No point had a reliable edge on 579 stocks")
+    f_key(11, "Tests", cMuted, "No b / s point had a reliable edge on 579 stocks")
+    f_key(12, "dip", cDip, "Dip trade: buy at the next open (won about 70% on 553 names)")
 
 // ───────────────────────── alerts ─────────────────────────
 alertcondition(sB1, "b1 first buy point", "{{ticker}} {{interval}}: b1 first buy point confirmed")
@@ -613,3 +673,5 @@ alertcondition(sWarnB, "b? early buy warning", "{{ticker}} {{interval}}: a buy p
 alertcondition(sWarnS, "s? early sell warning", "{{ticker}} {{interval}}: a sell point may be forming (not confirmed)")
 alertcondition(dvBull, "Bull Div", "{{ticker}} {{interval}}: bullish MACD divergence at a swing low")
 alertcondition(dvBear, "Bear Div", "{{ticker}} {{interval}}: bearish MACD divergence at a swing high")
+alertcondition(dBuy, "Dip trade: buy", "{{ticker}}: dip trade, buy at the next open")
+alertcondition(dSell, "Dip trade: sell", "{{ticker}}: dip trade, sell at the next open")
