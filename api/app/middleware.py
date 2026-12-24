@@ -7,6 +7,7 @@ the same.
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import time
 import uuid
@@ -170,4 +171,37 @@ class QueryParamSanitizationMiddleware(BaseHTTPMiddleware):
                 # Stripped control chars — log but don't 400; this is usually
                 # an over-eager client copy/paste rather than an attack.
                 logger.debug("sanitized control chars from query param %s", key)
+        return await call_next(request)
+
+
+# Paths with their own auth: TradingView passphrase, X-Agent-Key.
+_CONTROL_KEY_EXEMPT = ("/api/tradingview/webhook", "/api/agent/")
+
+
+class ControlKeyMiddleware(BaseHTTPMiddleware):
+    """Refuse every state-changing /api/* request without X-Control-Key.
+
+    One gate for all writes (bot start/stop, strategy start — which sends
+    real IBKR orders — sims, watchlist, trade log) instead of a dependency on
+    each route, so a new route can't ship unguarded.
+    """
+
+    def __init__(self, app: ASGIApp, key: str):
+        super().__init__(app)
+        self.key = key
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if (request.method in ("GET", "HEAD", "OPTIONS")
+                or not path.startswith("/api/")
+                or path.startswith(_CONTROL_KEY_EXEMPT)):
+            return await call_next(request)
+        provided = request.headers.get("x-control-key", "")
+        if not self.key or not hmac.compare_digest(provided.encode(), self.key.encode()):
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Unauthorized",
+                         "message": "missing or invalid X-Control-Key"
+                         if self.key else "CONTROL_API_KEY is not set on the API"},
+            )
         return await call_next(request)

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,29 @@ DEFAULT_CONFIG = {
     "news_gate": True,
     "news_block_below": -0.3,      # block longs when bias_score <= this
     "news_size_boost_above": 0.5,  # +25% size when news strongly aligned
+    # "builtin": the confluence signals pick entries. "tradingview": only
+    # TradingView alerts (POST /api/tradingview/webhook) open and close trades.
+    "signal_source": "builtin",
+    "alert_stop_pct": 0.10,        # safety stop under alert-opened positions
 }
+
+# Bull/bear pairs: never hold both sides at once.
+_PAIRS = [("SOXL", "SOXS"), ("TQQQ", "SQQQ"), ("SPXL", "SPXS"), ("TECL", "TECS"),
+          ("UPRO", "SPXU")]
+INVERSE_PAIR = {a: b for a, b in _PAIRS} | {b: a for a, b in _PAIRS}
+
+_ET = ZoneInfo("America/New_York")
+ALERT_DEDUPE_SECONDS = 60
+
+
+def market_open(now: datetime) -> bool:
+    """US regular session. ponytail: ignores exchange holidays and half days;
+    on those the prices check reads stale -> "needs attention" (false alarm)."""
+    et = now.astimezone(_ET)
+    if et.weekday() >= 5:
+        return False
+    minutes = et.hour * 60 + et.minute
+    return 9 * 60 + 30 <= minutes < 16 * 60
 
 
 class BotEngine:
@@ -71,6 +94,9 @@ class BotEngine:
             "last_bar_ts": {},              # symbol -> last acted-on bar ts
             "last_cycle_at": None,
             "last_error": None,
+            "peak_equity": None,            # high-water mark for the dd throttle
+            "data_asof": {},                # symbol -> ISO time of newest bar
+            "alerts": [],                   # TradingView alert log
         }
         self._task: Optional[asyncio.Task] = None
         self._load()
@@ -90,6 +116,7 @@ class BotEngine:
             tmp = BOT_DIR / ".state.tmp"
             # cap rolling logs so the file stays small
             self.state["decisions"] = self.state["decisions"][-400:]
+            self.state["alerts"] = self.state.get("alerts", [])[-200:]
             self.state["equity_history"] = self.state["equity_history"][-5000:]
             tmp.write_text(json.dumps(self.state))
             tmp.replace(STATE_PATH)
@@ -127,7 +154,9 @@ class BotEngine:
         preset_params = next((p["params"] for p in PRESETS if p["id"] == cfg["preset"]), {})
         cfg["params"] = {**preset_params, **(cfg.get("params") or {})}
         validating = self.find_validating_run(cfg["preset"], cfg["timeframe"])
-        if validating is None and not force:
+        # the sim validates the built-in signals; TradingView alerts bring their own
+        tv = cfg.get("signal_source") == "tradingview"
+        if validating is None and not force and not tv:
             raise ValueError(
                 f"no completed simulation validates preset '{cfg['preset']}' on "
                 f"{cfg['timeframe']} (need profit factor >= 1.0 and positive avg return). "
@@ -143,7 +172,9 @@ class BotEngine:
         if fresh_start:
             self.state["cash"] = float(cfg["initial_capital"])
             self.state["equity_history"] = []
-        self._log("lifecycle", "*", f"bot started ({'sim-validated: ' + validating['id'] if validating else 'FORCED without validation'})")
+        how = ("TradingView alerts" if tv else
+               'sim-validated: ' + validating['id'] if validating else 'FORCED without validation')
+        self._log("lifecycle", "*", f"bot started ({how})")
         self._save()
         self._ensure_task()
         return self.snapshot()
@@ -212,6 +243,7 @@ class BotEngine:
                 continue
             if len(df) < 60:
                 continue
+            self.state.setdefault("data_asof", {})[symbol] = df.index[-1].isoformat()
 
             # drop the (possibly) still-forming last bar: act on closed bars only
             bar_minutes = _TF_MINUTES.get(tf, 60)
@@ -243,7 +275,9 @@ class BotEngine:
             pos = self.state["positions"].get(symbol)
             if pos:
                 self._manage_position(symbol, pos, row, close, p)
-            elif bool(row.get("enter_long")) and len(self.state["positions"]) < int(cfg["max_positions"]):
+            elif (cfg.get("signal_source", "builtin") == "builtin"
+                  and bool(row.get("enter_long"))
+                  and len(self.state["positions"]) < int(cfg["max_positions"])):
                 await self._try_enter(symbol, row, close, p, signal_reasons)
 
         # mark-to-market equity
@@ -254,6 +288,7 @@ class BotEngine:
             equity += pos["qty"] * px
         self.state["equity_history"].append(
             {"time": int(now.timestamp()), "value": round(equity, 2)})
+        self.state["peak_equity"] = max(self.state.get("peak_equity") or equity, equity)
 
     # ── position management ──────────────────────────────────────────
 
@@ -265,6 +300,14 @@ class BotEngine:
                          p: Dict[str, Any]) -> None:
         high = float(row["high"])
         low = float(row["low"])
+        # a gap through the stop fills at the open, not the stop
+        open_ = float(row.get("open") or pos["stop"])
+
+        if pos.get("source") == "tradingview":
+            if low <= pos["stop"]:
+                self._close(symbol, min(pos["stop"], open_), "safety stop hit")
+            return
+
         trail_mult = float(p.get("trail_atr_mult", 0.0))
         atr_now = float(row.get("atr") or 0)
         r_dist = float(pos.get("r_dist") or (pos["entry_price"] - pos["stop"]) or 0)
@@ -307,7 +350,7 @@ class BotEngine:
         exit_px = None
 
         if low <= pos["stop"]:
-            exit_reason, exit_px = "stop hit", pos["stop"]
+            exit_reason, exit_px = "stop hit", min(pos["stop"], open_)
         elif trail_mult <= 0 and high >= pos["target"]:
             exit_reason, exit_px = "target hit", pos["target"]
         elif bool(p.get("signal_exit", True)) and bool(row.get("exit_long")):
@@ -315,7 +358,10 @@ class BotEngine:
 
         if exit_reason is None:
             return
+        self._close(symbol, exit_px, exit_reason)
 
+    def _close(self, symbol: str, exit_px: float, exit_reason: str) -> Dict[str, Any]:
+        pos = self.state["positions"][symbol]
         proceeds = pos["qty"] * exit_px
         pnl = proceeds - pos["qty"] * pos["entry_price"]
         self.state["cash"] += proceeds
@@ -333,6 +379,7 @@ class BotEngine:
         self._log("exit", symbol,
                   f"closed {pos['qty']} @ {exit_px:.2f} ({exit_reason}) pnl {pnl:+.2f}",
                   pnl=round(pnl, 2))
+        return trade
 
     async def _try_enter(self, symbol: str, row: Any, close: float, p: Dict, signal_reasons) -> None:
         import pandas as pd
@@ -363,6 +410,13 @@ class BotEngine:
                 # news unavailable → trade the technicals, but say so
                 self._log("news", symbol, f"news gate unavailable ({e}) — proceeding on technicals")
 
+        if symbol in self.state["positions"]:
+            return
+        pair = INVERSE_PAIR.get(symbol)
+        if pair in self.state["positions"]:
+            self._log("blocked", symbol, f"entry skipped: holding the opposite side ({pair})")
+            return
+
         atr = float(row.get("atr") or 0)
         if atr <= 0 or np.isnan(atr):
             return
@@ -374,8 +428,7 @@ class BotEngine:
         # drawdown throttle: trade smaller while under the high-water mark
         dd_at = float(p.get("dd_throttle_at", 0.0))
         if dd_at > 0:
-            peak = max((e["value"] for e in self.state["equity_history"]), default=equity)
-            peak = max(peak, equity)
+            peak = max(self.state.get("peak_equity") or equity, equity)
             if 1.0 - equity / peak > dd_at:
                 risk_dollars *= float(p.get("dd_throttle_mult", 0.5))
         fill = self._fill_price(close, "buy")
@@ -404,7 +457,164 @@ class BotEngine:
                   f"stop {fill - stop_dist:.2f}, target {fill + stop_dist * float(p['rr_target']):.2f})",
                   score=score, news_bias=news_bias, qty=qty)
 
+    # ── TradingView alerts ───────────────────────────────────────────
+
+    def on_alert(self, ticker: str, action: str, price: Optional[float],
+                 note: str = "") -> Dict[str, Any]:
+        """Act on one TradingView alert (paper fills only). Returns the alert record."""
+        now = datetime.now(timezone.utc)
+        symbol = ticker.split(":")[-1].strip().upper()
+        action = action.strip().lower()
+        if action in ("close", "flat"):
+            action = "exit"
+        cfg = self.state["config"]
+        alerts = self.state.setdefault("alerts", [])
+
+        def record(result: str, message: str) -> Dict[str, Any]:
+            rec = {"time": now.isoformat(), "ticker": symbol, "action": action,
+                   "price": price, "result": result, "message": message}
+            alerts.append(rec)
+            self._log("alert", symbol, f"TradingView {action}: {result} - {message}")
+            self._save()
+            return rec
+
+        for prev in reversed(alerts[-20:]):
+            if (prev["ticker"] == symbol and prev["action"] == action and prev["result"] == "filled"
+                    and (now - datetime.fromisoformat(prev["time"])).total_seconds() < ALERT_DEDUPE_SECONDS):
+                return record("ignored", "duplicate of an alert a moment ago")
+        if action not in ("buy", "sell", "exit"):
+            return record("rejected", "action must be buy, sell or exit")
+        if self.state["status"] != "running":
+            return record("ignored", "robot is stopped")
+        if cfg.get("signal_source") != "tradingview":
+            return record("ignored", "robot is set to built-in signals, not TradingView")
+        if symbol not in cfg["symbols"]:
+            return record("rejected", f"{symbol} is not on the robot's list")
+        if not price or price <= 0:
+            return record("rejected", "alert has no price (add \"price\": {{close}})")
+
+        held = self.state["positions"].get(symbol)
+        if action in ("sell", "exit"):
+            if not held:
+                return record("ignored", "not holding it")
+            t = self._close(symbol, self._fill_price(price, "sell"), "TradingView exit")
+            return record("filled", f"sold {t['qty']} @ {t['exit_price']:.2f}, {t['pnl']:+.2f}")
+
+        if held:
+            return record("ignored", "already holding it")
+        msgs = []
+        pair = INVERSE_PAIR.get(symbol)
+        if pair in self.state["positions"]:
+            # switching sides: close the other leg at its last known price
+            t = self._close(pair, self._fill_price(self.state["positions"][pair]["last_price"], "sell"),
+                            f"switched to {symbol}")
+            msgs.append(f"closed {pair} {t['pnl']:+.2f}")
+        if len(self.state["positions"]) >= int(cfg["max_positions"]):
+            return record("rejected", "already at the most positions allowed")
+        gross = sum(p["qty"] * p["last_price"] for p in self.state["positions"].values())
+        equity = self.state["cash"] + gross
+        fill = self._fill_price(price, "buy")
+        budget = min(equity / int(cfg["max_positions"]), self.state["cash"])
+        qty = int(budget / fill)
+        if qty < 1:
+            return record("rejected", "not enough cash")
+        self.state["cash"] -= qty * fill
+        stop_pct = float(cfg.get("alert_stop_pct", 0.10))
+        self.state["positions"][symbol] = {
+            "qty": qty, "entry_price": round(fill, 4), "entry_time": now.isoformat(),
+            "stop": round(fill * (1 - stop_pct), 4), "target": None, "r_dist": None,
+            "scaled": False, "last_price": price, "source": "tradingview",
+            "entry_reasons": [note or "TradingView alert"],
+        }
+        self._log("entry", symbol, f"LONG {qty} @ {fill:.2f} (TradingView alert; safety stop "
+                  f"{fill * (1 - stop_pct):.2f})", qty=qty)
+        msgs.append(f"bought {qty} @ {fill:.2f}")
+        return record("filled", "; ".join(msgs))
+
     # ── reporting ────────────────────────────────────────────────────
+
+    def health(self, broker_connected: Optional[bool] = None) -> Dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        cfg = self.state["config"]
+        running = self.state["status"] == "running"
+        checks = []
+
+        last = self.state.get("last_cycle_at")
+        age_min = (now - datetime.fromisoformat(last)).total_seconds() / 60 if last else None
+        if not running:
+            checks.append({"id": "robot", "ok": None, "label": "Robot", "detail": "Turned off"})
+        elif age_min is None or age_min > 5:
+            checks.append({"id": "robot", "ok": False, "label": "Robot",
+                           "detail": "Running, but hasn't checked in"
+                           + (f" for {age_min:.0f} min" if age_min is not None else " yet")})
+        elif self.state.get("last_error"):
+            checks.append({"id": "robot", "ok": False, "label": "Robot",
+                           "detail": "Running, last check had a problem"})
+        else:
+            checks.append({"id": "robot", "ok": True, "label": "Robot",
+                           "detail": f"Checked {age_min:.0f} min ago"})
+
+        if broker_connected:
+            checks.append({"id": "broker", "ok": True, "label": "Broker", "detail": "Connected to IBKR"})
+        else:
+            # the paper robot doesn't need the broker, so this isn't a fault
+            checks.append({"id": "broker", "ok": None, "label": "Broker",
+                           "detail": "Not connected (practice money doesn't need it)"})
+
+        asof = [datetime.fromisoformat(t) for t in self.state.get("data_asof", {}).values()]
+        if not market_open(now):
+            checks.append({"id": "prices", "ok": None, "label": "Prices", "detail": "Market closed"})
+        elif not asof:
+            checks.append({"id": "prices", "ok": False if running else None, "label": "Prices",
+                           "detail": "No prices yet"})
+        else:
+            fresh_min = (now - max(asof)).total_seconds() / 60
+            limit = 3 * _TF_MINUTES.get(cfg["timeframe"], 60) + 5
+            ok = fresh_min <= limit
+            checks.append({"id": "prices", "ok": ok if running else None, "label": "Prices",
+                           "detail": f"Newest price {fresh_min:.0f} min old"
+                           + ("" if ok else " (too old)")})
+
+        if cfg.get("signal_source") == "tradingview":
+            alerts = self.state.get("alerts", [])
+            from ..config import settings
+            if not settings.tradingview_secret:
+                checks.append({"id": "alerts", "ok": False, "label": "TradingView",
+                               "detail": "Alerts are off: no passphrase set"})
+            elif not alerts:
+                checks.append({"id": "alerts", "ok": None, "label": "TradingView",
+                               "detail": "No alerts received yet"})
+            else:
+                a = alerts[-1]
+                checks.append({"id": "alerts", "ok": a["result"] != "rejected", "label": "TradingView",
+                               "detail": f"Last alert {a['action']} {a['ticker']}: {a['result']}"})
+
+        if not running:
+            verdict = "off"
+        elif any(c["ok"] is False for c in checks):
+            verdict = "attention"
+        else:
+            verdict = "ok"
+        return {"verdict": verdict, "checks": checks, "checked_at": now.isoformat()}
+
+    def today(self, equity: float) -> Dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        start = now.astimezone(_ET).replace(hour=0, minute=0, second=0, microsecond=0)
+        start_ts = start.timestamp()
+        hist = self.state["equity_history"]
+        before = [e["value"] for e in hist if e["time"] < start_ts]
+        during = [e["value"] for e in hist if e["time"] >= start_ts]
+        base = before[-1] if before else (during[0] if during else equity)
+        def is_today(t: Optional[str]) -> bool:
+            return bool(t) and datetime.fromisoformat(t).timestamp() >= start_ts
+        decisions = [d for d in self.state["decisions"] if is_today(d.get("time"))]
+        return {
+            "pnl": round(equity - base, 2),
+            "pnl_pct": round((equity - base) / base * 100, 3) if base else 0.0,
+            "trades": sum(1 for t in self.state["closed_trades"] if is_today(t.get("exit_time"))),
+            "entries": sum(1 for d in decisions if d["kind"] == "entry"),
+            "exits": sum(1 for d in decisions if d["kind"] == "exit"),
+        }
 
     def snapshot(self) -> Dict[str, Any]:
         closed = self.state["closed_trades"]
@@ -412,7 +622,16 @@ class BotEngine:
         equity = self.state["cash"] + sum(
             p["qty"] * p["last_price"] for p in self.state["positions"].values())
         initial = float(self.state["config"]["initial_capital"])
+        try:
+            from ..nautilus.ib_node import ib_node
+            broker = bool(ib_node.is_connected)
+        except Exception:
+            broker = False
         return {
+            "mode": "paper",
+            "health": self.health(broker),
+            "today": self.today(equity),
+            "alerts": self.state.get("alerts", [])[-50:],
             "status": self.state["status"],
             "config": self.state["config"],
             "validated_by": self.state["validated_by"],
@@ -439,6 +658,7 @@ class BotEngine:
             "cash": float(cfg["initial_capital"]),
             "positions": {}, "closed_trades": [], "decisions": [],
             "equity_history": [], "last_bar_ts": {}, "validated_by": None,
+            "peak_equity": None, "alerts": [], "data_asof": {},
             "started_at": None, "last_error": None,
         })
         self._log("lifecycle", "*", "paper account reset")

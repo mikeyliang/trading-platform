@@ -9,7 +9,7 @@ GET    /api/bot/gate          check which sim run (if any) validates a preset+ti
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -28,6 +28,8 @@ class BotStartRequest(BaseModel):
     max_positions: int = Field(DEFAULT_CONFIG["max_positions"], ge=1, le=12)
     news_gate: bool = DEFAULT_CONFIG["news_gate"]
     news_block_below: float = Field(DEFAULT_CONFIG["news_block_below"], ge=-1, le=1)
+    signal_source: Literal["builtin", "tradingview"] = DEFAULT_CONFIG["signal_source"]
+    alert_stop_pct: float = Field(DEFAULT_CONFIG["alert_stop_pct"], gt=0, le=0.5)
     force: bool = False
 
 

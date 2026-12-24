@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 RS_LOOKBACK_DAYS = 20  # sector relative-strength momentum window
 
+# Inverse (short) ETFs: their sector gate passes when the sector is WEAK.
+INVERSE_ETFS = {"SQQQ", "SOXS", "TECS", "SPXS", "SPXU", "SDS", "SH", "PSQ"}
+
 # symbol -> sector/industry proxy ETF whose relative strength vs SPY gates
 # entries. SPY itself = broad market -> absolute momentum. Unmapped symbols
 # pass the sector gate (no opinion).
@@ -35,6 +38,7 @@ SECTOR_PROXY = {
     # leveraged index/sector ETFs
     "TQQQ": "QQQ", "QLD": "QQQ", "SQQQ": "QQQ",
     "SPXL": "SPY", "UPRO": "SPY", "SSO": "SPY",
+    "SPXS": "SPY", "SPXU": "SPY", "SDS": "SPY", "SH": "SPY", "PSQ": "QQQ",
     "SOXL": "SOXX", "SOXS": "SOXX",
     "TECL": "XLK", "TECS": "XLK",
     "NVDL": "SMH", "TSLL": "XLY",
@@ -85,7 +89,10 @@ def sector_rs_mask(symbol: str, index: pd.DatetimeIndex,
     else:
         spy = _daily_closes("SPY", index, pad_days=lookback * 3 + 15)
         rs = sec / spy.reindex(sec.index, method="ffill")
-    ok = (rs.pct_change(lookback) > 0).shift(1)  # completed days only
+    change = rs.pct_change(lookback)
+    # inverse ETFs profit when their sector weakens: flip the test
+    up = change < 0 if symbol.upper() in INVERSE_ETFS else change > 0
+    ok = up.shift(1)  # completed days only
     return _align(ok, index).fillna(True).astype(bool)
 
 

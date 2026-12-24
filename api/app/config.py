@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     # Empty disables auth (dev only) — production deployments must set this.
     agent_api_key: str = ""
 
+    # Shared secret every non-GET /api/* call must send as X-Control-Key
+    # (the dashboard's server injects it; browsers never see it). Empty =
+    # all writes refused: fail closed, since several routes place orders.
+    control_api_key: str = ""
+
+    # Passphrase TradingView alerts must carry in their JSON body (TradingView
+    # can't send headers). Empty = webhook disabled.
+    tradingview_secret: str = ""
+
     # IBKR Flex Web Service — used by the trade-history backfill endpoint to
     # pull full execution history from IBKR (the live TWS API only returns
     # same-day executions). Token + query ID are generated once in Client

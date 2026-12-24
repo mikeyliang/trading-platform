@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .config import settings
 from .middleware import (
     QueryParamSanitizationMiddleware,
+    ControlKeyMiddleware,
     RateLimitMiddleware,
     RequestLoggingMiddleware,
 )
@@ -320,6 +321,7 @@ app = FastAPI(
 #   CORS (outer) -> Logging -> RateLimit -> Sanitize -> route
 # so that rate-limit 429s and sanitization 400s still carry CORS headers
 # (otherwise browsers drop the error and surface "CORS failure" instead).
+app.add_middleware(ControlKeyMiddleware, key=settings.control_api_key)
 app.add_middleware(
     QueryParamSanitizationMiddleware,
     max_string_length=settings.max_string_length,
@@ -397,6 +399,8 @@ from .routers import news_analyst  # noqa: E402  (router registration only)
 app.include_router(news_analyst.router)
 from .routers import bot  # noqa: E402  (router registration only)
 app.include_router(bot.router)
+from .routers import tradingview  # noqa: E402  (router registration only)
+app.include_router(tradingview.router)
 from .routers import ruleone  # noqa: E402  (router registration only)
 app.include_router(ruleone.router)
 from .routers import llm_read  # noqa: E402  (router registration only)
