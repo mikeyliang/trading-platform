@@ -27,9 +27,9 @@ gP = "Swings"
 leftLen  = input.int(5, "Pivot bars on the left", minval = 2, maxval = 50, group = gP, display = display.none)
 confirmN = input.int(5, "Confirm after (bars)", minval = 2, maxval = 50, group = gP, tooltip = "A swing is confirmed, and its point printed, this many bars after the turn.", display = display.none)
 warnN    = input.int(3, "Early warning after (bars)", minval = 1, maxval = 49, group = gP, display = display.none)
-fastL    = input.int(12, "MACD fast", group = gP, inline = "macd", display = display.none)
-slowL    = input.int(26, "slow", group = gP, inline = "macd", display = display.none)
-sigL     = input.int(9, "signal", group = gP, inline = "macd", display = display.none)
+fastL    = input.int(12, "MACD fast", group = gP, display = display.none)
+slowL    = input.int(26, "MACD slow", group = gP, display = display.none)
+sigL     = input.int(9, "MACD signal", group = gP, display = display.none)
 
 gS = "What to show"
 wording   = input.string("Codes (b1, s1)", "Label text", options = ["Codes (b1, s1)", "Words (Buy 1, Sell 1)"], group = gS, display = display.none)
@@ -59,8 +59,8 @@ showStatus = input.bool(true, "Status panel", group = gT, inline = "s", display 
 statusPos  = input.string("Bottom left", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "s", display = display.none)
 showKey    = input.bool(false, "Key", group = gT, inline = "k", display = display.none)
 keyPos     = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "k", display = display.none)
-showScore  = input.bool(false, "Scorecard", group = gT, inline = "c", display = display.none)
-scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "c", display = display.none)
+showScore  = input.bool(false, "Scorecard", group = gT, inline = "sc", display = display.none)
+scorePos   = input.string("Bottom right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gT, inline = "sc", display = display.none)
 statN      = input.int(20, "Scorecard: bars after a point", minval = 1, maxval = 250, group = gT,
      tooltip = "Return from the open of the bar after the point confirms to the close this many bars later, next to the same for any bar.", display = display.none)
 
@@ -540,7 +540,7 @@ if showScore and barstate.islast
     table.cell(sc, 4, 10, allCnt > 0 ? str.tostring(100.0 * allUp / allCnt, "0") : "–", text_color = cMuted, text_size = pSize, text_halign = text.align_right)
 
 // ───────────────────────── status panel ─────────────────────────
-var table sp = table.new(f_pos(statusPos), 2, 6, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
+var table sp = table.new(f_pos(statusPos), 2, 7, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
 if showStatus and barstate.islast
     string sigTxt = lastSig
     if not na(lastSigBar)
@@ -574,6 +574,9 @@ if showStatus and barstate.islast
     table.cell(sp, 1, 4, zoneTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = zone.active ? color.new(cZone, 82) : cNone)
     table.cell(sp, 0, 5, "Trend", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
     table.cell(sp, 1, 5, trendTxt, text_color = cInk, text_size = pSize, text_halign = text.align_left, bgcolor = aboveAll ? color.new(cBuy, 85) : belowAll ? color.new(cSell, 85) : cNone)
+    // last row: the note sits in the right column so the TradingView logo (bottom left) covers nothing
+    table.cell(sp, 0, 6, "", text_size = pSize)
+    table.cell(sp, 1, 6, "points print " + str.tostring(confirmN) + " bars after the turn", text_color = cMuted, text_size = pSize, text_halign = text.align_left)
 
 // ───────────────────────── key ─────────────────────────
 var table kt = table.new(f_pos(keyPos), 2, 12, bgcolor = cPanel, border_color = cRule, border_width = 1, frame_color = cRule, frame_width = 1)
