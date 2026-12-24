@@ -37,7 +37,7 @@ f_sim(Sm s, bool ent, bool exc, int cap, array<float> A, int off, int nb, int er
 f() =>
     r2 = ta.rsi(close, 2)
     own = close > ta.sma(close, 200)
-    mk = request.security("SP:SPX", "D", (close > ta.sma(close, 200) ? 100000 : 0) + ta.rsi(close, 2))
+    mk = request.security("SP:SPX", "D", (close > ta.sma(close, 200) ? 100000 : 0) + ta.rsi(close, 2), lookahead = barmerge.lookahead_on)
     vh = request.security("CBOE:VIX", "D", close > ta.sma(close, 20) ? 1 : 0, lookahead = barmerge.lookahead_on)
     var int nb = 0
     nb += 1
