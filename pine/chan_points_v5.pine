@@ -544,7 +544,7 @@ var table sp = table.new(f_pos(statusPos), 2, 6, bgcolor = cPanel, border_color 
 if showStatus and barstate.islast
     string sigTxt = lastSig
     if not na(lastSigBar)
-        sigTxt := lastSig + " · confirmed " + str.tostring(bar_index - lastSigBar) + " bars ago at " + str.tostring(lastSigPx, format.mintick)
+        sigTxt := lastSig + " · confirmed " + str.tostring(bar_index - lastSigBar) + " bars ago · swing at " + str.tostring(lastSigPx, format.mintick)
     string runStr = runSide == 0 ? "no points yet" : f_ord(runN) + (runSide == 1 ? " buy" : " sell") + " point in a row"
     color  runCol = runSide == 0 ? cNone : color.new(runSide == 1 ? cBuy : cSell, 82)
     string watchTxt = "nothing forming"
