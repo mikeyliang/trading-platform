@@ -1,0 +1,132 @@
+//@version=6
+indicator("Rule screen b14", overlay=false, max_bars_back=600)
+type Sm
+    bool act = false
+    int ib = 0
+    float ep = na
+    bool en = false
+    bool ex = false
+    int era = 0
+
+f_sim(Sm s, bool ent, bool exc, int cap, array<float> A, int off, int nb, int era) =>
+    if s.ex
+        float r = open / s.ep * 0.999 - 1
+        int k = off + s.era * 25
+        A.set(k, A.get(k) + 1)
+        A.set(k + 1, A.get(k + 1) + (r > 0 ? 1 : 0))
+        A.set(k + 2, A.get(k + 2) + math.max(r, 0))
+        A.set(k + 3, A.get(k + 3) + math.max(-r, 0))
+        s.ex := false
+    if s.en
+        s.ep := open
+        s.en := false
+    if s.act and nb > s.ib
+        A.set(off + s.era * 25 + 4, A.get(off + s.era * 25 + 4) + 1)
+        if exc or nb - s.ib >= cap
+            s.ex := true
+            s.act := false
+    // the old trade's era is kept until its fill: a new one on the same bar reuses it only if the era is the same day
+    if not s.act and ent and nb > 250
+        s.act := true
+        s.ib := nb
+        s.en := true
+        if not s.ex
+            s.era := era
+    true
+
+f() =>
+    r2 = ta.rsi(close, 2)
+    own = close > ta.sma(close, 200)
+    mk = request.security("SP:SPX", "D", (close > ta.sma(close, 200) ? 100000 : 0) + ta.rsi(close, 2))
+    vh = request.security("CBOE:VIX", "D", close > ta.sma(close, 20) ? 1 : 0)
+    var int nb = 0
+    nb += 1
+    bool both = own and mk >= 100000
+    float s2 = mk % 100000
+    bool hv = vh == 1
+    bool rule = r2 < 10 and s2 < 25 and hv
+    bool ex = r2 > 70
+    var array<float> A = array.new<float>(125, 0.0)
+    var array<Sm> S = array.new<Sm>()
+    if S.size() == 0
+        for i = 0 to 7
+            S.push(Sm.new())
+    int era = time < timestamp("2000-01-01") ? 0 : time < timestamp("2007-01-01") ? 1 : time < timestamp("2014-01-01") ? 2 : time < timestamp("2020-01-01") ? 3 : 4
+    f_sim(S.get(0), rule and both, ex, 10, A, 0, nb, era)
+    f_sim(S.get(1), rule[15] and both, ex, 10, A, 5, nb, era)
+    f_sim(S.get(2), rule[31] and both, ex, 10, A, 5, nb, era)
+    f_sim(S.get(3), rule[47] and both, ex, 10, A, 5, nb, era)
+    f_sim(S.get(4), rule[63] and both, ex, 10, A, 5, nb, era)
+    f_sim(S.get(5), s2 < 25 and hv and both, ex, 10, A, 10, nb, era)
+    f_sim(S.get(6), r2 < 10 and hv and both, ex, 10, A, 15, nb, era)
+    f_sim(S.get(7), r2 < 15 and s2 < 10 and both, ex, 10, A, 20, nb, era)
+    string out = ""
+    if barstate.islast
+        out := str.tostring(nb)
+        for i = 0 to 124
+            out += "," + str.tostring(A.get(i), "#.####")
+    out
+r0 = request.security(ticker.modify("MTUM", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r1 = request.security(ticker.modify("QUAL", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r2 = request.security(ticker.modify("USMV", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r3 = request.security(ticker.modify("VLUE", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r4 = request.security(ticker.modify("SPLV", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r5 = request.security(ticker.modify("SPHB", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r6 = request.security(ticker.modify("TSM", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r7 = request.security(ticker.modify("BABA", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r8 = request.security(ticker.modify("SNOW", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r9 = request.security(ticker.modify("SOFI", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r10 = request.security(ticker.modify("IONQ", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r11 = request.security(ticker.modify("RBLX", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r12 = request.security(ticker.modify("U", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r13 = request.security(ticker.modify("NET", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r14 = request.security(ticker.modify("ZS", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r15 = request.security(ticker.modify("MDB", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r16 = request.security(ticker.modify("TTD", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r17 = request.security(ticker.modify("ROKU", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r18 = request.security(ticker.modify("XYZ", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r19 = request.security(ticker.modify("SE", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r20 = request.security(ticker.modify("NU", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r21 = request.security(ticker.modify("DKNG", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r22 = request.security(ticker.modify("AFRM", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r23 = request.security(ticker.modify("UPST", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r24 = request.security(ticker.modify("CELH", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r25 = request.security(ticker.modify("ENPH", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r26 = request.security(ticker.modify("RIVN", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r27 = request.security(ticker.modify("LCID", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r28 = request.security(ticker.modify("NIO", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r29 = request.security(ticker.modify("BIDU", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+r30 = request.security(ticker.modify("JD", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
+if barstate.islast
+    log.info("RC|b14|MTUM|" + (na(r0) ? "NA" : r0))
+    log.info("RC|b14|QUAL|" + (na(r1) ? "NA" : r1))
+    log.info("RC|b14|USMV|" + (na(r2) ? "NA" : r2))
+    log.info("RC|b14|VLUE|" + (na(r3) ? "NA" : r3))
+    log.info("RC|b14|SPLV|" + (na(r4) ? "NA" : r4))
+    log.info("RC|b14|SPHB|" + (na(r5) ? "NA" : r5))
+    log.info("RC|b14|TSM|" + (na(r6) ? "NA" : r6))
+    log.info("RC|b14|BABA|" + (na(r7) ? "NA" : r7))
+    log.info("RC|b14|SNOW|" + (na(r8) ? "NA" : r8))
+    log.info("RC|b14|SOFI|" + (na(r9) ? "NA" : r9))
+    log.info("RC|b14|IONQ|" + (na(r10) ? "NA" : r10))
+    log.info("RC|b14|RBLX|" + (na(r11) ? "NA" : r11))
+    log.info("RC|b14|U|" + (na(r12) ? "NA" : r12))
+    log.info("RC|b14|NET|" + (na(r13) ? "NA" : r13))
+    log.info("RC|b14|ZS|" + (na(r14) ? "NA" : r14))
+    log.info("RC|b14|MDB|" + (na(r15) ? "NA" : r15))
+    log.info("RC|b14|TTD|" + (na(r16) ? "NA" : r16))
+    log.info("RC|b14|ROKU|" + (na(r17) ? "NA" : r17))
+    log.info("RC|b14|XYZ|" + (na(r18) ? "NA" : r18))
+    log.info("RC|b14|SE|" + (na(r19) ? "NA" : r19))
+    log.info("RC|b14|NU|" + (na(r20) ? "NA" : r20))
+    log.info("RC|b14|DKNG|" + (na(r21) ? "NA" : r21))
+    log.info("RC|b14|AFRM|" + (na(r22) ? "NA" : r22))
+    log.info("RC|b14|UPST|" + (na(r23) ? "NA" : r23))
+    log.info("RC|b14|CELH|" + (na(r24) ? "NA" : r24))
+    log.info("RC|b14|ENPH|" + (na(r25) ? "NA" : r25))
+    log.info("RC|b14|RIVN|" + (na(r26) ? "NA" : r26))
+    log.info("RC|b14|LCID|" + (na(r27) ? "NA" : r27))
+    log.info("RC|b14|NIO|" + (na(r28) ? "NA" : r28))
+    log.info("RC|b14|BIDU|" + (na(r29) ? "NA" : r29))
+    log.info("RC|b14|JD|" + (na(r30) ? "NA" : r30))
+plot(close)
