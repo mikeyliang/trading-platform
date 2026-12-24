@@ -38,7 +38,7 @@ f() =>
     r2 = ta.rsi(close, 2)
     own = close > ta.sma(close, 200)
     mk = request.security("SP:SPX", "D", (close > ta.sma(close, 200) ? 100000 : 0) + ta.rsi(close, 2))
-    vh = request.security("CBOE:VIX", "D", close > ta.sma(close, 20) ? 1 : 0)
+    vh = request.security("CBOE:VIX", "D", close > ta.sma(close, 20) ? 1 : 0, lookahead = barmerge.lookahead_on)
     var int nb = 0
     nb += 1
     bool both = own and mk >= 100000
@@ -72,9 +72,9 @@ r2 = request.security(ticker.modify("NVDA", adjustment = adjustment.dividends), 
 r3 = request.security(ticker.modify("JPM", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
 r4 = request.security(ticker.modify("SPY", adjustment = adjustment.dividends), "D", f(), ignore_invalid_symbol = true)
 if barstate.islast
-    log.info("RC|chk|AAPL|" + (na(r0) ? "NA" : r0))
-    log.info("RC|chk|MU|" + (na(r1) ? "NA" : r1))
-    log.info("RC|chk|NVDA|" + (na(r2) ? "NA" : r2))
-    log.info("RC|chk|JPM|" + (na(r3) ? "NA" : r3))
-    log.info("RC|chk|SPY|" + (na(r4) ? "NA" : r4))
+    log.info("RD|chk|AAPL|" + (na(r0) ? "NA" : r0))
+    log.info("RD|chk|MU|" + (na(r1) ? "NA" : r1))
+    log.info("RD|chk|NVDA|" + (na(r2) ? "NA" : r2))
+    log.info("RD|chk|JPM|" + (na(r3) ? "NA" : r3))
+    log.info("RD|chk|SPY|" + (na(r4) ? "NA" : r4))
 plot(close)
